@@ -418,6 +418,33 @@ routerAdd("POST", "/api/host/instances/{slug}/{action}", (e) => {
     });
 });
 
+// Fetch buffered instance logs (used when connecting directly to CONTROL_PORT instead of supervisor SSE proxy)
+routerAdd("GET", "/api/host/instances/{slug}/logs", (e) => {
+    const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+
+    const { findInstanceBySlug } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+
+    const slug = e.request.pathValue("slug");
+    const record = findInstanceBySlug(slug);
+    if (!record) {
+        return e.json(404, { error: "Instance not found." });
+    }
+
+    const supRes = callSupervisor("GET", `/internal/instances/${encodeURIComponent(slug)}/logs`, null, 10);
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to fetch instance logs." });
+    }
+
+    return e.json(200, {
+        slug,
+        logs: Array.isArray(supRes.data?.logs) ? supRes.data.logs : [],
+    });
+});
+
 // Delete an instance (and optionally remove its subfolder directory)
 routerAdd("DELETE", "/api/host/instances/{slug}", (e) => {
     const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);

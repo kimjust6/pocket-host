@@ -60,7 +60,7 @@ function startIpcServer(config, processManager, versionManager) {
                 return sendJson(res, 201, { instance });
             }
 
-            const instMatch = pathname.match(/^\/internal\/instances\/([^/]+)(?:\/(start|stop|restart|backup))?$/);
+            const instMatch = pathname.match(/^\/internal\/instances\/([^/]+)(?:\/(start|stop|restart|backup|logs))?$/);
             if (instMatch) {
                 const slug = decodeURIComponent(instMatch[1]);
                 const action = instMatch[2] || "";
@@ -105,6 +105,10 @@ function startIpcServer(config, processManager, versionManager) {
                     const deleteFiles = url.searchParams.get("deleteFiles") !== "false";
                     const result = await processManager.deleteInstance(slug, deleteFiles);
                     return sendJson(res, 200, result);
+                }
+
+                if (method === "GET" && action === "logs") {
+                    return sendJson(res, 200, { slug, logs: processManager.getLogs(slug) });
                 }
 
                 if (method === "POST" && action === "start") {

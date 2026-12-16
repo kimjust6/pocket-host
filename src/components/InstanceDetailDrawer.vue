@@ -73,10 +73,14 @@ watch(
         closeStream = hostApi.openLogStream(
             inst.slug,
             (entry) => {
+                logError.value = '';
                 logs.value = [...logs.value.slice(-499), entry];
             },
             () => {
                 logError.value = 'Log stream disconnected; retrying automatically…';
+            },
+            () => {
+                logError.value = '';
             }
         );
     },

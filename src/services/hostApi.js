@@ -184,19 +184,81 @@ export const hostApi = {
             method: 'DELETE',
         });
     },
-    openLogStream(slug, onEntry, onError) {
+    openLogStream(slug, onEntry, onError, onOpen) {
         const { token } = loadStoredAuth();
         const url = `/api/host/instances/${encodeURIComponent(slug)}/logs?token=${encodeURIComponent(token)}`;
-        const es = new EventSource(url);
+        let closed = false;
+        let opened = false;
+        let pollTimer = null;
+        let lastKey = '';
+        let lastIndex = 0;
+
+        async function pollOnce() {
+            if (closed) return;
+            try {
+                const data = await apiRequest(`/api/host/instances/${encodeURIComponent(slug)}/logs?format=json`);
+                if (closed) return;
+                if (typeof onOpen === 'function') onOpen();
+                const entries = Array.isArray(data?.logs) ? data.logs : [];
+                let start = 0;
+                if (lastKey && lastIndex > 0 && lastIndex <= entries.length) {
+                    const prev = entries[lastIndex - 1];
+                    const prevKey = `${prev?.ts || ''}|${prev?.stream || ''}|${prev?.line || ''}`;
+                    if (prevKey === lastKey) {
+                        start = lastIndex;
+                    }
+                }
+                for (let i = start; i < entries.length; i += 1) {
+                    const entry = entries[i];
+                    onEntry(entry);
+                    lastKey = `${entry?.ts || ''}|${entry?.stream || ''}|${entry?.line || ''}`;
+                    lastIndex = i + 1;
+                }
+            } catch (err) {
+                if (!closed && typeof onError === 'function') onError(err);
+            }
+        }
+
+        function startPolling() {
+            if (closed || pollTimer !== null) return;
+            pollOnce();
+            pollTimer = setInterval(pollOnce, 2000);
+        }
+
+        const es = typeof EventSource !== 'undefined' ? new EventSource(url) : null;
+        if (!es) {
+            startPolling();
+            return () => {
+                closed = true;
+                if (pollTimer !== null) clearInterval(pollTimer);
+            };
+        }
+
+        es.onopen = () => {
+            opened = true;
+            if (typeof onOpen === 'function') onOpen();
+        };
         es.onmessage = (evt) => {
+            opened = true;
+            if (typeof onOpen === 'function') onOpen();
             try {
                 const parsed = JSON.parse(evt.data);
                 onEntry(parsed);
             } catch (_) {}
         };
         es.onerror = (err) => {
+            if (closed) return;
+            if (!opened) {
+                es.close();
+                startPolling();
+                return;
+            }
             if (typeof onError === 'function') onError(err);
         };
-        return () => es.close();
+        return () => {
+            closed = true;
+            es.close();
+            if (pollTimer !== null) clearInterval(pollTimer);
+        };
     },
 };

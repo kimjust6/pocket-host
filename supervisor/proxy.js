@@ -112,6 +112,7 @@ function startProxyServer(config, processManager) {
         const logMatch =
             target.kind === "control" &&
             req.method === "GET" &&
+            reqUrl.searchParams.get("format") !== "json" &&
             reqUrl.pathname.match(/^\/api\/host\/instances\/([^/]+)\/logs$/);
 
         if (logMatch) {
