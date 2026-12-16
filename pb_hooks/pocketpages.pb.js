@@ -1,44 +1,41 @@
-require('pocketpages')
+require("pocketpages");
 
-// General 404 handler for routes that do not resolve to any valid page
+// Route SPA paths to the PocketPages root shell and unknown paths to /pagenotfound
 routerUse((e) => {
-    // Decide whether this request should be rendered as a 404 page. e.next() must be
-    // called OUTSIDE the try/catch: errors thrown by downstream handlers (e.g. PocketBase's
-    // own 404 for /api/files) would otherwise be swallowed and re-run, producing empty 200s.
-    let render404 = false;
+    const SPA_PREFIXES = ["versions", "audit", "login", "setup", "instances"];
+    let rewriteTarget = null;
     try {
         const method = (e.request?.method || "").toUpperCase();
         const cleanPath = String(e.request?.url?.path || "").replace(/^\/+/, "");
 
         if (
             (method === "GET" || method === "HEAD") &&
-            // PocketBase admin dashboard, API routes and clippy webhooks
+            cleanPath &&
             cleanPath !== "_" &&
             !cleanPath.startsWith("_/") &&
             !cleanPath.startsWith("api/") &&
-            !cleanPath.startsWith("clippy/") &&
-            cleanPath !== "blog/rss.xml" &&
-            cleanPath !== "climbing/rss.xml"
+            cleanPath !== "healthz" &&
+            cleanPath !== "pagenotfound"
         ) {
-            render404 = true;
-            // Static files in pb_public pass through if they exist
-            if (cleanPath) {
-                try {
-                    const publicFilePath = $filepath.join(__hooks, "../pb_public", cleanPath);
-                    if ($os.stat(publicFilePath)) render404 = false;
-                } catch (_) {
-                    // File does not exist in pb_public
-                }
+            let existsInPublic = false;
+            try {
+                const publicFilePath = $filepath.join(__hooks, "../pb_public", cleanPath);
+                if ($os.stat(publicFilePath)) existsInPublic = true;
+            } catch (_) {}
+
+            if (!existsInPublic) {
+                const firstSeg = cleanPath.split("/")[0];
+                rewriteTarget = SPA_PREFIXES.includes(firstSeg) ? "/" : "/pagenotfound";
             }
         }
     } catch (err) {
         try {
-            $app.logger().error("Error handling 404 route", "error", err);
-        } catch (_) { }
-        render404 = false;
+            $app.logger().error("Error resolving SPA/404 route", "error", err);
+        } catch (_) {}
+        rewriteTarget = null;
     }
 
-    if (!render404) {
+    if (!rewriteTarget) {
         return e.next();
     }
 
@@ -46,7 +43,7 @@ routerUse((e) => {
     customEvent.request = {
         method: e.request?.method || "GET",
         url: {
-            string: () => "/pagenotfound",
+            string: () => rewriteTarget,
         },
         header: e.request?.header,
     };

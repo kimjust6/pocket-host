@@ -1,0 +1,156 @@
+<script setup>
+import { onMounted, ref } from 'vue';
+import { useHostStore } from '../stores/host';
+
+const hostStore = useHostStore();
+const actionMessage = ref('');
+const actionError = ref('');
+
+function formatBytes(bytes) {
+    if (!bytes) return '—';
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+onMounted(() => {
+    hostStore.fetchVersions(false).catch(() => {});
+});
+
+async function handleRefresh() {
+    actionError.value = '';
+    try {
+        await hostStore.fetchVersions(true);
+    } catch (err) {
+        actionError.value = err.message;
+    }
+}
+
+async function handleDownload(version) {
+    actionError.value = '';
+    actionMessage.value = '';
+    try {
+        await hostStore.downloadVersion(version);
+        actionMessage.value = `Verified and cached PocketBase v${version}.`;
+    } catch (err) {
+        actionError.value = err.message;
+    }
+}
+
+async function handleDelete(version) {
+    actionError.value = '';
+    actionMessage.value = '';
+    try {
+        await hostStore.deleteVersion(version);
+        actionMessage.value = `Removed cached binary v${version}.`;
+    } catch (err) {
+        actionError.value = err.message;
+    }
+}
+
+async function handleUpgradeLatest() {
+    actionError.value = '';
+    actionMessage.value = '';
+    try {
+        const res = await hostStore.upgradeAllLatest();
+        actionMessage.value = `Upgraded 'latest' instances to v${res?.latestVersion || 'unknown'}.`;
+    } catch (err) {
+        actionError.value = err.message;
+    }
+}
+</script>
+
+<template>
+    <section class="mx-auto max-w-6xl px-4 space-y-6">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+                <h1 class="text-2xl font-bold text-base-content">PocketBase Versions</h1>
+                <p class="text-sm opacity-70">
+                    Official GitHub releases verified via SHA-256 <code>checksums.txt</code> and cached under <code>/data/versions</code>.
+                </p>
+            </div>
+            <div class="flex items-center gap-2">
+                <button
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    :disabled="hostStore.upgradingAll"
+                    @click="handleUpgradeLatest"
+                >
+                    Upgrade Latest Instances
+                </button>
+                <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    :disabled="hostStore.loadingVersions"
+                    @click="handleRefresh"
+                >
+                    Refresh GitHub Releases
+                </button>
+            </div>
+        </div>
+
+        <div v-if="hostStore.versionsError" class="alert alert-warning text-sm">
+            <span>GitHub API warning: {{ hostStore.versionsError }}</span>
+        </div>
+        <div v-if="actionError" class="alert alert-error text-sm">
+            <span>{{ actionError }}</span>
+        </div>
+        <div v-if="actionMessage" class="alert alert-success text-sm py-2">
+            <span>{{ actionMessage }}</span>
+        </div>
+
+        <div class="card bg-base-200 border border-base-content/10 overflow-x-auto">
+            <table class="table table-sm">
+                <thead>
+                    <tr>
+                        <th>Version</th>
+                        <th>Published</th>
+                        <th>Status</th>
+                        <th>Binary Size</th>
+                        <th class="text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-if="hostStore.loadingVersions && hostStore.versions.length === 0">
+                        <td colspan="5" class="text-center py-8">
+                            <span class="loading loading-spinner loading-sm"></span>
+                        </td>
+                    </tr>
+                    <tr v-for="v in hostStore.versions" :key="v.version">
+                        <td class="font-mono font-semibold">
+                            v{{ v.version }}
+                            <span v-if="v.isLatest" class="badge badge-primary badge-xs ml-2">Latest</span>
+                        </td>
+                        <td class="text-xs opacity-75">
+                            {{ v.publishedAt ? v.publishedAt.slice(0, 10) : 'Local cache' }}
+                        </td>
+                        <td>
+                            <span v-if="v.isDownloaded" class="badge badge-success badge-sm">Cached</span>
+                            <span v-else class="badge badge-ghost badge-sm">Remote</span>
+                        </td>
+                        <td class="font-mono text-xs">{{ formatBytes(v.sizeBytes) }}</td>
+                        <td class="text-right space-x-2">
+                            <button
+                                v-if="!v.isDownloaded"
+                                type="button"
+                                class="btn btn-primary btn-xs"
+                                :disabled="hostStore.busyVersions[v.version]"
+                                @click="handleDownload(v.version)"
+                            >
+                                <span v-if="hostStore.busyVersions[v.version]" class="loading loading-spinner loading-xs"></span>
+                                Download
+                            </button>
+                            <button
+                                v-else
+                                type="button"
+                                class="btn btn-ghost btn-xs text-error"
+                                :disabled="hostStore.busyVersions[v.version]"
+                                @click="handleDelete(v.version)"
+                            >
+                                Prune
+                            </button>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+</template>

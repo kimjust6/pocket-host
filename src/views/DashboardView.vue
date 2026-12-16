@@ -1,0 +1,290 @@
+<script setup>
+import { onMounted, ref } from 'vue';
+import { useConfigStore } from '../stores/config';
+import { useHostStore } from '../stores/host';
+import CreateInstanceModal from '../components/CreateInstanceModal.vue';
+import InstanceDetailDrawer from '../components/InstanceDetailDrawer.vue';
+
+const configStore = useConfigStore();
+const hostStore = useHostStore();
+
+const createModalOpen = ref(false);
+const createSubmitting = ref(false);
+const createError = ref('');
+const selectedSlug = ref('');
+const actionMessage = ref('');
+
+function selectedInstance() {
+    return hostStore.instances.find((i) => i.slug === selectedSlug.value) || null;
+}
+
+function statusBadgeClass(status) {
+    if (status === 'running') return 'badge-success';
+    if (status === 'starting') return 'badge-warning';
+    if (status === 'error') return 'badge-error';
+    return 'badge-ghost';
+}
+
+function formatUptime(seconds) {
+    const s = Number(seconds) || 0;
+    if (s <= 0) return '—';
+    if (s < 60) return `${s}s`;
+    if (s < 3600) return `${Math.floor(s / 60)}m`;
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return `${h}h ${m}m`;
+}
+
+async function loadData() {
+    await Promise.all([hostStore.fetchInstances(), hostStore.fetchVersions(false).catch(() => {})]);
+}
+
+onMounted(() => {
+    loadData().catch(() => {});
+});
+
+async function handleCreate(payload) {
+    createError.value = '';
+    createSubmitting.value = true;
+    try {
+        await hostStore.createInstance(payload);
+        createModalOpen.value = false;
+    } catch (err) {
+        createError.value = err.message || 'Failed to create instance.';
+    } finally {
+        createSubmitting.value = false;
+    }
+}
+
+async function handleUpdate(slug, payload) {
+    actionMessage.value = '';
+    await hostStore.updateInstance(slug, payload);
+    actionMessage.value = `Updated "${slug}".`;
+}
+
+async function handleBackup(slug, done) {
+    const res = await hostStore.backupInstance(slug);
+    if (typeof done === 'function') done(res);
+}
+
+async function handleDelete(slug, deleteFiles) {
+    await hostStore.deleteInstance(slug, deleteFiles);
+    selectedSlug.value = '';
+    actionMessage.value = `Deleted "${slug}".`;
+}
+
+async function handleUpgradeAll() {
+    actionMessage.value = '';
+    const res = await hostStore.upgradeAllLatest();
+    actionMessage.value = `Checked latest releases (v${res?.latestVersion || 'unknown'}).`;
+}
+</script>
+
+<template>
+    <section class="mx-auto max-w-6xl px-4 space-y-6">
+        <!-- Header -->
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+                <h1 class="text-2xl font-bold text-base-content">PocketBase Instances</h1>
+                <p class="text-sm opacity-70">
+                    Manage isolated PocketBase backends under <code>/data/instances/&lt;slug&gt;</code>.
+                </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <button
+                    v-if="hostStore.latestTrackedCount > 0"
+                    type="button"
+                    class="btn btn-outline btn-sm"
+                    :disabled="hostStore.upgradingAll"
+                    @click="handleUpgradeAll"
+                >
+                    <span v-if="hostStore.upgradingAll" class="loading loading-spinner loading-xs"></span>
+                    Upgrade Latest ({{ hostStore.outdatedLatestCount }} pending)
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm" :disabled="hostStore.loadingInstances" @click="loadData">
+                    Refresh
+                </button>
+                <button type="button" class="btn btn-primary btn-sm" @click="createModalOpen = true">
+                    + New Instance
+                </button>
+            </div>
+        </div>
+
+        <!-- Summary Stats -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div class="card bg-base-200 border border-base-content/10">
+                <div class="card-body p-4">
+                    <span class="text-xs uppercase tracking-wider opacity-60">Instances</span>
+                    <span class="text-2xl font-bold">{{ hostStore.instances.length }}</span>
+                </div>
+            </div>
+            <div class="card bg-base-200 border border-base-content/10">
+                <div class="card-body p-4">
+                    <span class="text-xs uppercase tracking-wider opacity-60">Running</span>
+                    <span class="text-2xl font-bold text-success">{{ hostStore.runningCount }}</span>
+                </div>
+            </div>
+            <div class="card bg-base-200 border border-base-content/10">
+                <div class="card-body p-4">
+                    <span class="text-xs uppercase tracking-wider opacity-60">Latest Release</span>
+                    <span class="text-2xl font-bold font-mono">
+                        {{ hostStore.latestVersion ? `v${hostStore.latestVersion}` : '—' }}
+                    </span>
+                </div>
+            </div>
+            <div class="card bg-base-200 border border-base-content/10">
+                <div class="card-body p-4">
+                    <span class="text-xs uppercase tracking-wider opacity-60">Routing Mode</span>
+                    <span class="text-lg font-semibold capitalize">
+                        {{ configStore.routingMode }}
+                        <span v-if="configStore.baseDomain" class="block text-xs font-mono opacity-70 truncate">
+                            *.{{ configStore.baseDomain }}
+                        </span>
+                    </span>
+                </div>
+            </div>
+        </div>
+
+        <div v-if="!hostStore.supervisorConnected" class="alert alert-warning text-sm">
+            <span>Supervisor IPC is unreachable. Live process status and lifecycle actions may be unavailable.</span>
+        </div>
+        <div v-if="hostStore.error" class="alert alert-error text-sm">
+            <span>{{ hostStore.error }}</span>
+        </div>
+        <div v-if="actionMessage" class="alert alert-success text-sm py-2">
+            <span>{{ actionMessage }}</span>
+        </div>
+
+        <!-- Instance List -->
+        <div v-if="hostStore.loadingInstances && hostStore.instances.length === 0" class="py-16 text-center">
+            <span class="loading loading-spinner loading-md text-primary"></span>
+        </div>
+
+        <div
+            v-else-if="hostStore.instances.length === 0"
+            class="card bg-base-200 border border-dashed border-base-content/20 text-center py-14 px-6"
+        >
+            <h2 class="text-lg font-semibold">No PocketBase instances yet</h2>
+            <p class="text-sm opacity-70 mt-1">
+                Spin up your first isolated PocketBase server with pinned or auto-updating versions.
+            </p>
+            <div class="mt-4">
+                <button type="button" class="btn btn-primary btn-sm" @click="createModalOpen = true">
+                    Create First Instance
+                </button>
+            </div>
+        </div>
+
+        <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <article
+                v-for="inst in hostStore.instances"
+                :key="inst.slug"
+                class="card bg-base-200 border border-base-content/10 hover:border-primary/40 transition-colors"
+            >
+                <div class="card-body p-5 space-y-3">
+                    <div class="flex items-start justify-between gap-3">
+                        <div>
+                            <h2 class="font-bold text-lg text-base-content">{{ inst.name }}</h2>
+                            <p class="text-xs font-mono opacity-70">/data/instances/{{ inst.slug }} · :{{ inst.port }}</p>
+                        </div>
+                        <span class="badge badge-sm uppercase font-semibold" :class="statusBadgeClass(inst.status)">
+                            {{ inst.status }}
+                        </span>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2 text-xs">
+                        <span class="badge badge-outline font-mono">
+                            {{ inst.versionMode === 'latest' ? 'latest' : 'pinned' }}
+                            <template v-if="inst.resolvedVersion || inst.pinnedVersion">
+                                · v{{ inst.resolvedVersion || inst.pinnedVersion }}
+                            </template>
+                        </span>
+                        <span
+                            v-if="inst.versionMode === 'latest' && hostStore.latestVersion && inst.resolvedVersion && inst.resolvedVersion !== hostStore.latestVersion"
+                            class="badge badge-warning badge-sm"
+                        >
+                            Update → v{{ hostStore.latestVersion }}
+                        </span>
+                        <span v-if="inst.autostart" class="badge badge-ghost badge-sm">Autostart</span>
+                        <span v-if="inst.status === 'running'" class="opacity-70 ml-auto font-mono">
+                            up {{ formatUptime(inst.uptimeSeconds) }}
+                        </span>
+                    </div>
+
+                    <p v-if="inst.lastError" class="text-xs text-error font-mono bg-error/10 rounded-lg px-2.5 py-1.5">
+                        {{ inst.lastError }}
+                    </p>
+
+                    <div class="card-actions justify-between items-center pt-2 border-t border-base-content/10">
+                        <div class="flex items-center gap-1.5">
+                            <button
+                                v-if="inst.status !== 'running'"
+                                type="button"
+                                class="btn btn-success btn-xs"
+                                :disabled="hostStore.busySlugs[inst.slug]"
+                                @click="hostStore.runInstanceAction(inst.slug, 'start')"
+                            >
+                                Start
+                            </button>
+                            <button
+                                v-else
+                                type="button"
+                                class="btn btn-warning btn-xs"
+                                :disabled="hostStore.busySlugs[inst.slug]"
+                                @click="hostStore.runInstanceAction(inst.slug, 'stop')"
+                            >
+                                Stop
+                            </button>
+                            <button
+                                type="button"
+                                class="btn btn-ghost btn-xs"
+                                :disabled="hostStore.busySlugs[inst.slug]"
+                                @click="hostStore.runInstanceAction(inst.slug, 'restart')"
+                            >
+                                Restart
+                            </button>
+                            <button
+                                type="button"
+                                class="btn btn-ghost btn-xs"
+                                @click="selectedSlug = inst.slug"
+                            >
+                                Logs &amp; Settings
+                            </button>
+                        </div>
+
+                        <a
+                            v-if="inst.status === 'running'"
+                            :href="`${configStore.getInstanceBaseUrl(inst)}/_/`"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="btn btn-primary btn-outline btn-xs"
+                        >
+                            Open /_/ ↗
+                        </a>
+                    </div>
+                </div>
+            </article>
+        </div>
+
+        <CreateInstanceModal
+            :open="createModalOpen"
+            :versions="hostStore.versions"
+            :latest-version="hostStore.latestVersion"
+            :submitting="createSubmitting"
+            :error="createError"
+            @close="createModalOpen = false"
+            @submit="handleCreate"
+        />
+
+        <InstanceDetailDrawer
+            :instance="selectedInstance()"
+            :versions="hostStore.versions"
+            :latest-version="hostStore.latestVersion"
+            :busy="Boolean(selectedSlug && hostStore.busySlugs[selectedSlug])"
+            @close="selectedSlug = ''"
+            @update="handleUpdate"
+            @backup="handleBackup"
+            @delete="handleDelete"
+        />
+    </section>
+</template>

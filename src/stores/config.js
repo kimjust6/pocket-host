@@ -1,53 +1,48 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import { readJsonScript } from '../services/blogService';
+import { readJsonScript } from '../services/hostApi';
 
-export const DEFAULT_SITE_NAME = 'The Justin Blog';
-
-export const DEFAULT_SECTION_META = {
-    blog: {
-        heading: 'The Dev Blog',
-        subheading: 'Explore recent insights, retrospectives, and stories.',
-        searchPlaceholder: 'Search blogs...',
-        searchLabel: 'Search blog posts',
-    },
-    climbing: {
-        heading: 'The Climbing Blog',
-        subheading: 'A personal record of my falls, projects, and sends (on rock and in the gym).',
-        searchPlaceholder: 'Search climbs or locations...',
-        searchLabel: 'Search climbing logs',
-    },
-};
+export const DEFAULT_SITE_NAME = 'PocketHost';
 
 export const useConfigStore = defineStore('config', () => {
     const initialConfig = readJsonScript('app-config-data', {
         siteName: DEFAULT_SITE_NAME,
-        currentYear: new Date().getFullYear(),
+        routingMode: 'port',
+        baseDomain: '',
+        publicHost: '',
         navigation: [
-            { title: 'Climbing', url: '/climbing' },
-            { title: 'Development', url: '/blog/posts' },
+            { title: 'Instances', url: '/' },
+            { title: 'Versions', url: '/versions' },
+            { title: 'Audit Log', url: '/audit' },
         ],
-        socials: [],
-        staticPages: [],
     });
 
     const siteName = ref(initialConfig.siteName || DEFAULT_SITE_NAME);
-    const currentYear = ref(initialConfig.currentYear || new Date().getFullYear());
+    const routingMode = ref(initialConfig.routingMode || 'port');
+    const baseDomain = ref(initialConfig.baseDomain || '');
+    const publicHost = ref(initialConfig.publicHost || '');
     const navigation = ref(initialConfig.navigation || []);
-    const socials = ref(initialConfig.socials || []);
-    const staticPages = ref(initialConfig.staticPages || []);
-    const heroCards = ref(initialConfig.heroCards || []);
-    const sections = ref(initialConfig.sections || DEFAULT_SECTION_META);
-    const baseUrl = ref(initialConfig.baseUrl || '');
+
+    function getInstanceBaseUrl(inst) {
+        if (!inst) return '';
+        if (inst.accessUrl) return inst.accessUrl;
+        if (routingMode.value === 'subdomain' && baseDomain.value) {
+            const proto = typeof window !== 'undefined' ? window.location.protocol : 'https:';
+            return `${proto}//${inst.slug}.${baseDomain.value}`;
+        }
+        const host =
+            publicHost.value ||
+            (typeof window !== 'undefined' ? window.location.hostname : 'localhost');
+        const proto = typeof window !== 'undefined' ? window.location.protocol : 'http:';
+        return `${proto}//${host}:${inst.port}`;
+    }
 
     return {
         siteName,
-        currentYear,
+        routingMode,
+        baseDomain,
+        publicHost,
         navigation,
-        socials,
-        staticPages,
-        heroCards,
-        sections,
-        baseUrl,
+        getInstanceBaseUrl,
     };
 });

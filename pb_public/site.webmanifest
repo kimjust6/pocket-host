@@ -1,7 +1,7 @@
 {
-    "name": "The Justin Blog",
-    "short_name": "Justin Blog",
-    "description": "Keeping a personal record of my mistakes and lessons learned as a developer.",
+    "name": "PocketHost",
+    "short_name": "PocketHost",
+    "description": "Self-hosted multi-instance PocketBase manager.",
     "start_url": "/",
     "display": "standalone",
     "background_color": "#0f141c",

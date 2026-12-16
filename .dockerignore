@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+node_modules
+pb_data
+data
+pb_migrations/*.db*
+tests
+coverage
+.ftp-deploy-sync-state.json
+.phioconfig
+*.log
+.DS_Store

@@ -1,24 +1,45 @@
 # AGENTS.md - Project Best Practices & Guidelines
 
-Guidelines and coding standards for AI agents working in this PocketPages & PocketBase blog codebase (`pocket-blog`).
+Guidelines and coding standards for AI agents working on **`pocket-host`** — a self-hosted, Dockerized multi-instance PocketBase manager designed for Portainer, built with **PocketPages + PocketBase** (control plane), **Vue 3 + Tailwind/DaisyUI** (frontend), and a **Node.js Process Supervisor & Reverse Proxy**.
 
-## Architecture & Code Structure
+> [!IMPORTANT]
+> **Implementation Roadmap:** See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for the step-by-step phases to convert the legacy blog codebase into the multi-instance PocketHost platform.
 
-### 1. Server-Side Logic in `pb_hooks`
-- **Keep Views Clean**: Delegate data processing, pagination, metadata generation, and view model assembly to helper functions in `pb_hooks/pages/utils/common.js` or `pb_hooks/pages/utils/pocket.js`.
-- **Database Queries**: Use PocketBase `$app` methods (such as `$app.findRecordsByFilter` and `$app.db()`) within `pocket.js`. Always enforce `isDeleted = false` filters.
-- **Server Context**: Use `<script server>` in EJS pages to invoke backend helpers and set up structured view parameters before rendering HTML.
+---
 
-### 2. Analytics & Privacy
-- **Server-Side Tracking**: Track analytics events (e.g. search queries, item views) on the backend using `trackGAEvent` via GA4 Measurement Protocol (`$http.send`).
-- **Privacy Compliance**:
-  - Always enforce `anonymize_ip: true` and `allow_google_signals: false` to avoid privacy and Google Search Console tracking violations.
-  - Sanitize all user search inputs using `sanitizeSearchTerm` before logging or sending analytics events (remove HTML tags, emails, credentials, and URL tokens).
+## 1. Architecture & Responsibility Boundaries
 
-### 3. Frontend & Styling
-- **Tailwind & DaisyUI**: Use DaisyUI component classes (e.g. `btn`, `card`, `badge`, `join`) and Tailwind utility classes.
-- **Theme Compatibility**: Ensure layouts support both `nord` and `dark` themes.
-- **Interactive Badges**: Tag and category badges should use interactive styling (`hover:bg-base-content hover:text-base-100 transition-all duration-200 cursor-pointer`) and link directly to search URLs (`?query=<tag>`).
+- **Control Plane (`pb_hooks/` & `pb_migrations/`):**
+  - Keep EJS views clean: delegate data processing, validation, and view-model assembly to helpers under `pb_hooks/pages/utils/` (e.g. `pocket.js`, `instances.js`, `supervisorClient.js`).
+  - Use `<script server>` in EJS pages to inject initial theme, config, and Vite asset tags (`pb_public/assets/manifest.json`) before mounting the Vue SPA.
+  - Use PocketBase `$app` methods (`$app.findRecordsByFilter`, `$app.findFirstRecordByFilter`, `$app.save`) for control-plane persistence (`instances`, `pb_versions`).
+- **Process Supervision (`supervisor/`):**
+  - Never spawn or hold long-lived background `pocketbase` daemons directly inside `pb_hooks/` (PocketBase's Goja JSVM `$os.cmd` is synchronous).
+  - Run child `pocketbase serve` processes via the Node.js supervisor, bind internal IPC strictly to `127.0.0.1`, and require a per-boot `SUPERVISOR_TOKEN` bearer secret on all IPC calls.
+- **Persistent Data Layout (`DATA_DIR`, default `/data`):**
+  - Keep all mutable runtime data under `DATA_DIR` (`control/pb_data/`, `versions/<semver>/pocketbase`, `instances/<slug>/`) so Portainer requires a single persistent volume mount.
 
-### 4. Code Quality & Verification
-- **Syntax Check**: Run `node -c` on modified backend JavaScript files (`common.js`, `pocket.js`, `main.pb.js`) to verify syntax before declaring completion.
+---
+
+## 2. Security & Reliability Rules
+
+- **Authentication:** Every instance management, log-streaming, and version-management endpoint MUST verify an authenticated control-plane operator session (`@request.auth.id != ""` or explicit token verification in `pb_hooks/`).
+- **Path-Traversal Prevention:** Validate every instance slug with `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`, reject reserved slugs (`control`, `api`, `admin`, `versions`, `assets`, `healthz`), and verify `path.resolve(INSTANCES_DIR, slug).startsWith(INSTANCES_DIR + path.sep)` before any filesystem operation.
+- **Supply-Chain Integrity:** Always verify downloaded PocketBase release `.zip` files against the official `checksums.txt` SHA-256 digest before extracting and marking executable (`0755`).
+- **Graceful Shutdown & Safe Upgrades:** Forward `SIGTERM`/`SIGINT` to all running child PocketBase processes so SQLite WAL journals flush cleanly. Before upgrading a `"latest"` instance, stop the process cleanly, snapshot `pb_data/`, swap versions, and verify startup health.
+
+---
+
+## 3. Frontend & Styling (`src/` & `pb_public/`)
+
+- **Vue 3 + Pinia + Vite:** Build new UI features in `src/` (`views/`, `components/`, `stores/`, `services/`) compiled by `vite.config.mjs` into `pb_public/assets/`.
+- **Tailwind & DaisyUI:** Use DaisyUI component classes (`btn`, `card`, `badge`, `modal`, `drawer`, `table`, `join`) and Tailwind utilities.
+- **Theme Compatibility:** Ensure all views and components work cleanly in both `nord` and `dark` themes.
+
+---
+
+## 4. Verification Before Completion
+
+- **Backend Syntax Check:** Run `npm run check` (`node -c` across `pb_hooks/` and supervisor JS files).
+- **Build & Tests:** Run `npm run build` and `npm test` (`node --test tests/*.test.js && vitest run`) after code changes and report exact results.
+- **Docker Hygiene:** Never bake `.env`, `node_modules`, or local `pb_data/` into Docker images (enforce via `.dockerignore`).

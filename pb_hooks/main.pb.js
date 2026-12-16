@@ -1,6 +1,6 @@
 /// <reference path="../pb_data/types.d.ts" />
 
-// Middleware to set HTTP Cache-Control headers for images and static media, plus defensive security headers
+// Security headers and static asset cache headers
 routerUse((e) => {
     try {
         const header = e.response.header();
@@ -9,164 +9,549 @@ routerUse((e) => {
         header.set("Referrer-Policy", "strict-origin-when-cross-origin");
 
         const path = String(e?.request?.url?.path || e?.request?.url || "");
-        if (
-            path.startsWith("/api/files/") ||
-            /\.(webp|png|jpg|jpeg|gif|svg|ico|woff2)$/i.test(path)
-        ) {
+        if (path.startsWith("/assets/")) {
             header.set("Cache-Control", "public, max-age=31536000, immutable");
+        } else if (path.startsWith("/api/")) {
+            header.set("Cache-Control", "no-store");
         }
     } catch (_) {}
     return e.next();
 });
 
-// Topic-specific RSS feed aliases and canonical sitemap redirects
-routerAdd("GET", "/blog/rss.xml", (e) => e.redirect(301, "/rss.xml?topic=blog"));
-routerAdd("GET", "/climbing/rss.xml", (e) => e.redirect(301, "/rss.xml?topic=climbing"));
-routerAdd("GET", "/sitemap", (e) => e.redirect(301, "/sitemap.xml"));
-routerAdd("GET", "/sitemap_index.xml", (e) => e.redirect(301, "/sitemap-index.xml"));
+// Public setup status check (does not expose instance data)
+routerAdd("GET", "/api/host/setup/status", (e) => {
+    const { hasAnySuperuser } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { getRoutingMeta } = require(`${__hooks}/pages/utils/http.js`);
+    const { baseDomain, routingMode } = getRoutingMeta();
+    return e.json(200, {
+        needsSetup: !hasAnySuperuser(),
+        routingMode,
+        baseDomain,
+    });
+});
 
-routerAdd("GET", "/api/collection-schedule", (e) => {
-    const {
-        DISCORD_ID_JUSTIN,
-        POCKET_ADMIN_COLLECTION_CRON_SECRET,
-    } = require(`${__hooks}/pages/utils/constants.js`);
+// One-time initial superuser creation (disabled permanently once any superuser exists)
+routerAdd("POST", "/api/host/setup", (e) => {
+    const { hasAnySuperuser, createInitialSuperuser, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { readJsonBody } = require(`${__hooks}/pages/utils/http.js`);
 
-    const {
-        sendDiscordMessage2,
-        verifyConfiguredSecret,
-    } = require(`${__hooks}/pages/utils/common.js`);
+    if (hasAnySuperuser()) {
+        return e.json(403, { error: "Setup is already complete." });
+    }
 
-    const {
-        fetchAndNotifyCollectionSchedule,
-    } = require(`${__hooks}/pages/utils/collection.js`);
+    const body = readJsonBody(e);
+    const email = String(body.email || "").trim();
+    const password = String(body.password || "");
 
-    try {
-        e.response.header().set("Cache-Control", "no-store");
-    } catch (_) {}
-
-    const auth = verifyConfiguredSecret(
-        e,
-        "COLLECTION_CRON_SECRET",
-        POCKET_ADMIN_COLLECTION_CRON_SECRET,
-        ["X-Cron-Secret", "X-Webhook-Secret"]
-    );
-    if (!auth.authorized) {
-        return e.json(401, { error: "Unauthorized" });
+    if (!email || !email.includes("@")) {
+        return e.json(400, { error: "A valid email address is required." });
+    }
+    if (password.length < 10) {
+        return e.json(400, { error: "Password must be at least 10 characters." });
     }
 
     try {
-        let queryLocation = "";
+        createInitialSuperuser(email, password);
+        recordAuditLog("setup.superuser", "", `Initial superuser created (${email})`, email);
+        return e.json(201, { ok: true, email });
+    } catch (err) {
+        $app.logger().error("Initial setup failed", "error", err);
+        return e.json(400, { error: err?.message || "Failed to create superuser." });
+    }
+});
+
+// Internal bootstrap endpoint used by the Supervisor on startup
+routerAdd("GET", "/api/host/internal/bootstrap", (e) => {
+    const { isSupervisorAuthorized } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSupervisorAuthorized(e)) {
+        return e.json(401, { error: "Unauthorized: invalid supervisor token." });
+    }
+    const { listInstanceRecords } = require(`${__hooks}/pages/utils/pocket.js`);
+    return e.json(200, { instances: listInstanceRecords() });
+});
+
+// Internal status/version sync callback from the Supervisor
+routerAdd("POST", "/api/host/internal/instances/{slug}/sync", (e) => {
+    const { isSupervisorAuthorized, readJsonBody } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSupervisorAuthorized(e)) {
+        return e.json(401, { error: "Unauthorized: invalid supervisor token." });
+    }
+
+    const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const slug = e.request.pathValue("slug");
+    const record = findInstanceBySlug(slug);
+    if (!record) {
+        return e.json(404, { error: "Instance not found." });
+    }
+
+    const body = readJsonBody(e);
+    const patch = {};
+    if (typeof body.status === "string") patch.status = body.status;
+    if (typeof body.resolvedVersion === "string") patch.resolvedVersion = body.resolvedVersion;
+    if (typeof body.lastError === "string") patch.lastError = body.lastError;
+    if (typeof body.lastStartedAt === "string") patch.lastStartedAt = body.lastStartedAt;
+    if (typeof body.lastUpgradedAt === "string") patch.lastUpgradedAt = body.lastUpgradedAt;
+
+    updateInstanceRecord(record, patch);
+    if (body.auditAction) {
+        recordAuditLog(body.auditAction, slug, body.auditDetails || "", "supervisor");
+    }
+    return e.json(200, { ok: true });
+});
+
+// List all instances merged with live Supervisor runtime state
+routerAdd("GET", "/api/host/instances", (e) => {
+    const { isSuperuserRequest, getRoutingMeta } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+
+    const { listInstanceRecords } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { mergeRuntimeState } = require(`${__hooks}/pages/utils/instances.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+
+    const records = listInstanceRecords();
+    const supRes = callSupervisor("GET", "/internal/instances", null, 10);
+    const runtimeMap = supRes.ok && supRes.data?.instances ? supRes.data.instances : {};
+    const routing = getRoutingMeta();
+
+    const instances = records.map((rec) => mergeRuntimeState(rec, runtimeMap[rec.slug] || null, routing));
+    return e.json(200, {
+        instances,
+        supervisorConnected: supRes.ok,
+        routing,
+    });
+});
+
+// Create a new PocketBase instance
+routerAdd("POST", "/api/host/instances", (e) => {
+    const { isSuperuserRequest, readJsonBody, getRoutingMeta, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+
+    const {
+        findInstanceBySlug,
+        getNextAvailablePort,
+        createInstanceRecord,
+        updateInstanceRecord,
+        deleteInstanceRecord,
+        recordAuditLog,
+    } = require(`${__hooks}/pages/utils/pocket.js`);
+    const {
+        slugifyName,
+        validateSlug,
+        validateVersionSelection,
+        serializeInstanceRecord,
+        mergeRuntimeState,
+    } = require(`${__hooks}/pages/utils/instances.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+
+    const body = readJsonBody(e);
+    const name = String(body.name || "").trim();
+    const rawSlug = body.slug ? String(body.slug) : slugifyName(name);
+    const slugCheck = validateSlug(rawSlug);
+    if (!slugCheck.valid) {
+        return e.json(400, { error: slugCheck.error });
+    }
+    if (!name) {
+        return e.json(400, { error: "Instance name is required." });
+    }
+    if (findInstanceBySlug(slugCheck.slug)) {
+        return e.json(409, { error: `An instance with slug "${slugCheck.slug}" already exists.` });
+    }
+
+    const versionCheck = validateVersionSelection(body.versionMode || "latest", body.pinnedVersion || "");
+    if (!versionCheck.valid) {
+        return e.json(400, { error: versionCheck.error });
+    }
+
+    const superuserEmail = String(body.superuserEmail || "").trim();
+    const superuserPassword = String(body.superuserPassword || "");
+    if ((superuserEmail || superuserPassword) && (!superuserEmail.includes("@") || superuserPassword.length < 10)) {
+        return e.json(400, {
+            error: "If creating an initial instance superuser, provide a valid email and >=10 char password.",
+        });
+    }
+
+    let port;
+    try {
+        port = getNextAvailablePort();
+    } catch (err) {
+        return e.json(503, { error: err.message });
+    }
+
+    const autostart = body.autostart !== false;
+    const startNow = body.startNow !== false;
+
+    let record;
+    try {
+        record = createInstanceRecord({
+            name,
+            slug: slugCheck.slug,
+            port,
+            versionMode: versionCheck.versionMode,
+            pinnedVersion: versionCheck.pinnedVersion,
+            resolvedVersion: versionCheck.pinnedVersion,
+            autostart,
+            status: startNow ? "starting" : "stopped",
+        });
+    } catch (err) {
+        return e.json(400, { error: err?.message || "Failed to persist instance record." });
+    }
+
+    const supRes = callSupervisor(
+        "POST",
+        "/internal/instances",
+        {
+            slug: slugCheck.slug,
+            port,
+            versionMode: versionCheck.versionMode,
+            pinnedVersion: versionCheck.pinnedVersion,
+            autostart,
+            startNow,
+            superuserEmail,
+            superuserPassword,
+        },
+        120
+    );
+
+    if (!supRes.ok) {
         try {
-            queryLocation = String(e.requestInfo()?.query?.location || "").trim();
+            deleteInstanceRecord(record);
         } catch (_) {}
-
-        const response = fetchAndNotifyCollectionSchedule(queryLocation);
-
-        return e.json(response.statusCode, {
-            status: response.statusCode,
-            data: response.json ?? response.raw,
-        });
-    } catch (err) {
-        $app.logger().error("Failed to check collection endpoint", "error", err);
-        sendDiscordMessage2([
-            "Collection status: 502",
-            err?.message ?? String(err),
-        ].join("\n\n"), DISCORD_ID_JUSTIN);
-
-        return e.json(502, {
-            message: "Failed to check collection endpoint.",
+        return e.json(supRes.status || 502, {
+            error: supRes.data?.error || "Supervisor failed to provision instance.",
         });
     }
+
+    const runtime = supRes.data?.instance || {};
+    updateInstanceRecord(record, {
+        status: runtime.status || (startNow ? "running" : "stopped"),
+        resolvedVersion: runtime.resolvedVersion || versionCheck.pinnedVersion,
+        lastStartedAt: runtime.startedAt || "",
+    });
+
+    recordAuditLog(
+        "instance.create",
+        slugCheck.slug,
+        `Created instance (${versionCheck.versionMode}${versionCheck.pinnedVersion ? `:${versionCheck.pinnedVersion}` : ""}) on port ${port}`,
+        getActorEmail(e)
+    );
+
+    return e.json(201, {
+        instance: mergeRuntimeState(serializeInstanceRecord(record), runtime, getRoutingMeta()),
+    });
 });
 
-routerAdd("POST", "/clippy/zendesk", (e) => {
+// Update instance settings (name, versionMode, pinnedVersion, autostart)
+routerAdd("PATCH", "/api/host/instances/{slug}", (e) => {
+    const { isSuperuserRequest, readJsonBody, getRoutingMeta, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
 
-    const {
-        POCKET_ADMIN_ZENDESK_WEBHOOK_SECRET,
-    } = require(`${__hooks}/pages/utils/constants.js`);
-    const {
-        saveZendeskRecord,
-        verifyConfiguredSecret,
-    } = require(`${__hooks}/pages/utils/common.js`);
+    const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { validateVersionSelection, serializeInstanceRecord, mergeRuntimeState } = require(`${__hooks}/pages/utils/instances.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
 
+    const slug = e.request.pathValue("slug");
+    const record = findInstanceBySlug(slug);
+    if (!record) {
+        return e.json(404, { error: "Instance not found." });
+    }
+
+    const body = readJsonBody(e);
+    const nextMode = body.versionMode !== undefined ? body.versionMode : record.getString("versionMode");
+    const nextPinned =
+        body.pinnedVersion !== undefined ? body.pinnedVersion : record.getString("pinnedVersion");
+    const versionCheck = validateVersionSelection(nextMode, nextPinned);
+    if (!versionCheck.valid) {
+        return e.json(400, { error: versionCheck.error });
+    }
+
+    const patch = {
+        versionMode: versionCheck.versionMode,
+        pinnedVersion: versionCheck.pinnedVersion,
+    };
+    if (typeof body.name === "string" && body.name.trim()) {
+        patch.name = body.name.trim().slice(0, 80);
+    }
+    if (typeof body.autostart === "boolean") {
+        patch.autostart = body.autostart;
+    }
+
+    const supRes = callSupervisor(
+        "PATCH",
+        `/internal/instances/${encodeURIComponent(slug)}`,
+        {
+            versionMode: patch.versionMode,
+            pinnedVersion: patch.pinnedVersion,
+            autostart: patch.autostart ?? record.getBool("autostart"),
+            applyImmediately: body.applyImmediately !== false,
+        },
+        120
+    );
+
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, {
+            error: supRes.data?.error || "Supervisor failed to update instance.",
+        });
+    }
+
+    const runtime = supRes.data?.instance || {};
+    if (runtime.resolvedVersion) patch.resolvedVersion = runtime.resolvedVersion;
+    if (runtime.status) patch.status = runtime.status;
+    if (supRes.data?.upgraded) patch.lastUpgradedAt = new Date().toISOString();
+
+    updateInstanceRecord(record, patch);
+    recordAuditLog(
+        "instance.update",
+        slug,
+        `Updated versionMode=${patch.versionMode} pinned=${patch.pinnedVersion || "-"}`,
+        getActorEmail(e)
+    );
+
+    return e.json(200, {
+        instance: mergeRuntimeState(serializeInstanceRecord(record), runtime, getRoutingMeta()),
+    });
+});
+
+// Lifecycle actions: start, stop, restart
+routerAdd("POST", "/api/host/instances/{slug}/{action}", (e) => {
+    const { isSuperuserRequest, getRoutingMeta, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+
+    const action = e.request.pathValue("action");
+    if (action !== "start" && action !== "stop" && action !== "restart") {
+        if (action === "backup") {
+            const { findInstanceBySlug, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+            const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+            const slug = e.request.pathValue("slug");
+            if (!findInstanceBySlug(slug)) {
+                return e.json(404, { error: "Instance not found." });
+            }
+            const supRes = callSupervisor("POST", `/internal/instances/${encodeURIComponent(slug)}/backup`, {}, 120);
+            if (!supRes.ok) {
+                return e.json(supRes.status || 502, { error: supRes.data?.error || "Backup failed." });
+            }
+            recordAuditLog("instance.backup", slug, `Created backup ${supRes.data?.backupFile || ""}`, getActorEmail(e));
+            return e.json(200, supRes.data || { ok: true });
+        }
+        return e.json(404, { error: "Unknown instance action." });
+    }
+
+    const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { serializeInstanceRecord, mergeRuntimeState } = require(`${__hooks}/pages/utils/instances.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+
+    const slug = e.request.pathValue("slug");
+    const record = findInstanceBySlug(slug);
+    if (!record) {
+        return e.json(404, { error: "Instance not found." });
+    }
+
+    const supRes = callSupervisor(
+        "POST",
+        `/internal/instances/${encodeURIComponent(slug)}/${action}`,
+        {
+            port: record.getInt("port"),
+            versionMode: record.getString("versionMode"),
+            pinnedVersion: record.getString("pinnedVersion"),
+            autostart: record.getBool("autostart"),
+        },
+        120
+    );
+
+    if (!supRes.ok) {
+        updateInstanceRecord(record, {
+            status: "error",
+            lastError: supRes.data?.error || `Failed to ${action} instance.`,
+        });
+        return e.json(supRes.status || 502, {
+            error: supRes.data?.error || `Failed to ${action} instance.`,
+        });
+    }
+
+    const runtime = supRes.data?.instance || {};
+    updateInstanceRecord(record, {
+        status: runtime.status || (action === "stop" ? "stopped" : "running"),
+        resolvedVersion: runtime.resolvedVersion || record.getString("resolvedVersion"),
+        lastError: "",
+        ...(runtime.startedAt ? { lastStartedAt: runtime.startedAt } : {}),
+    });
+    recordAuditLog(`instance.${action}`, slug, `Action ${action} completed`, getActorEmail(e));
+
+    return e.json(200, {
+        instance: mergeRuntimeState(serializeInstanceRecord(record), runtime, getRoutingMeta()),
+    });
+});
+
+// Delete an instance (and optionally remove its subfolder directory)
+routerAdd("DELETE", "/api/host/instances/{slug}", (e) => {
+    const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+
+    const { findInstanceBySlug, deleteInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+
+    const slug = e.request.pathValue("slug");
+    const record = findInstanceBySlug(slug);
+    if (!record) {
+        return e.json(404, { error: "Instance not found." });
+    }
+
+    let deleteFiles = true;
     try {
-        e.response.header().set("Cache-Control", "no-store");
+        const q = e.requestInfo()?.query?.deleteFiles;
+        if (q === "false" || q === "0") deleteFiles = false;
     } catch (_) {}
 
-    const auth = verifyConfiguredSecret(
-        e,
-        "ZENDESK_WEBHOOK_SECRET",
-        POCKET_ADMIN_ZENDESK_WEBHOOK_SECRET,
-        ["X-Webhook-Secret", "X-Zendesk-Webhook-Signature"]
+    const supRes = callSupervisor(
+        "DELETE",
+        `/internal/instances/${encodeURIComponent(slug)}?deleteFiles=${deleteFiles ? "true" : "false"}`,
+        null,
+        60
     );
-    if (!auth.authorized) {
-        return e.json(401, { message: "Unauthorized" });
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to stop/remove instance." });
     }
 
-    let data;
-    try {
-        data = e.requestInfo();
-    } catch (err) {
-        $app.logger().error("Failed to parse request info", "error", err);
-        return e.json(400, { message: "Invalid request" });
-    }
-
-    try {
-        saveZendeskRecord(data);
-    } catch (err) {
-        $app.logger().error("Error saving Zendesk record", "error", err);
-        return e.json(500, { message: "Failed to persist webhook" });
-    }
-
-    return e.json(202, { status: "accepted" });
-
+    deleteInstanceRecord(record);
+    recordAuditLog("instance.delete", slug, `Deleted instance (deleteFiles=${deleteFiles})`, getActorEmail(e));
+    return e.json(200, { ok: true, slug });
 });
 
-routerAdd("GET", "/clippy/zendesk", (e) => {
-    return e.json(405, { "message": "Method not allowed." })
-})
-
-// Hook for when a new zendesk_tickets record is created
-onRecordAfterCreateSuccess((e) => {
-    const { processZendeskTicketEvent } = require(`${__hooks}/pages/utils/common.js`);
-
-    let data;
-    try {
-        data = JSON.parse(e.record.get("data"));
-    } catch (err) {
-        $app.logger().error("Invalid JSON in zendesk_tickets data", "error", err);
-        return;
+// Version catalog & cache management
+routerAdd("GET", "/api/host/versions", (e) => {
+    const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    if (!data) {
-        $app.logger().error(`No Data in PocketBase:`, "error");
-        return;
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const supRes = callSupervisor("GET", "/internal/versions", null, 20);
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to fetch versions." });
     }
-
-    processZendeskTicketEvent(data, new Date(e.record.get("created")));
-}, "zendesk_tickets");
-
-// Weekly autonomous Toronto collection schedule check (runs every Monday at 22:00 UTC)
-cronAdd("toronto_collection_weekly", "0 22 * * 1", () => {
-    try {
-        const { fetchAndNotifyCollectionSchedule } = require(`${__hooks}/pages/utils/collection.js`);
-        $app.logger().info("[CRON] Running scheduled Toronto collection schedule check");
-        fetchAndNotifyCollectionSchedule();
-    } catch (err) {
-        $app.logger().error("[CRON] Failed scheduled Toronto collection check", "error", err);
-    }
+    return e.json(200, supRes.data);
 });
 
-// Weekly maintenance cron: prune Zendesk webhook payload records older than 90 days (runs Sunday 03:00 UTC)
-cronAdd("purge_old_zendesk_tickets", "0 3 * * 0", () => {
-    try {
-        const cutoffDate = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
-        const cutoffIso = cutoffDate.toISOString().replace("T", " ");
-        $app.db()
-            .newQuery("DELETE FROM zendesk_tickets WHERE created < {:cutoff}")
-            .bind({ cutoff: cutoffIso })
-            .execute();
-        $app.logger().info("[CRON] Successfully pruned old zendesk_tickets records older than 90 days", "cutoff", cutoffIso);
-    } catch (err) {
-        $app.logger().error("[CRON] Error pruning old zendesk_tickets records", "error", err);
+routerAdd("POST", "/api/host/versions/refresh", (e) => {
+    const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const supRes = callSupervisor("POST", "/internal/versions/refresh", {}, 30);
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to refresh releases." });
+    }
+    return e.json(200, supRes.data);
+});
+
+routerAdd("POST", "/api/host/versions/download", (e) => {
+    const { isSuperuserRequest, readJsonBody, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { validateSemver } = require(`${__hooks}/pages/utils/instances.js`);
+    const { recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+
+    const body = readJsonBody(e);
+    const verCheck = validateSemver(body.version);
+    if (!verCheck.valid) {
+        return e.json(400, { error: verCheck.error });
+    }
+
+    const supRes = callSupervisor("POST", "/internal/versions/download", { version: verCheck.version }, 120);
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to download version." });
+    }
+    recordAuditLog("version.download", "", `Downloaded PocketBase v${verCheck.version}`, getActorEmail(e));
+    return e.json(200, supRes.data);
+});
+
+routerAdd("DELETE", "/api/host/versions/{version}", (e) => {
+    const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { validateSemver } = require(`${__hooks}/pages/utils/instances.js`);
+    const { listInstanceRecords, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+
+    const verCheck = validateSemver(e.request.pathValue("version"));
+    if (!verCheck.valid) {
+        return e.json(400, { error: verCheck.error });
+    }
+
+    const inUse = listInstanceRecords().some(
+        (inst) => inst.resolvedVersion === verCheck.version || inst.pinnedVersion === verCheck.version
+    );
+    if (inUse) {
+        return e.json(409, { error: `Version ${verCheck.version} is currently referenced by an instance.` });
+    }
+
+    const supRes = callSupervisor("DELETE", `/internal/versions/${encodeURIComponent(verCheck.version)}`, null, 30);
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to delete cached version." });
+    }
+    recordAuditLog("version.delete", "", `Removed cached PocketBase v${verCheck.version}`, getActorEmail(e));
+    return e.json(200, supRes.data || { ok: true });
+});
+
+// Rolling upgrade for all instances configured with versionMode = "latest"
+routerAdd("POST", "/api/host/versions/upgrade-latest", (e) => {
+    const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { listInstanceRecords, findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+
+    const latestInstances = listInstanceRecords().filter((i) => i.versionMode === "latest");
+    const supRes = callSupervisor("POST", "/internal/versions/upgrade-latest", { instances: latestInstances }, 300);
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Rolling upgrade failed." });
+    }
+
+    const results = supRes.data?.results || [];
+    for (const res of results) {
+        const rec = findInstanceBySlug(res.slug);
+        if (!rec) continue;
+        updateInstanceRecord(rec, {
+            status: res.status || rec.getString("status"),
+            resolvedVersion: res.resolvedVersion || rec.getString("resolvedVersion"),
+            lastError: res.error || "",
+            ...(res.upgraded ? { lastUpgradedAt: new Date().toISOString() } : {}),
+        });
+    }
+
+    recordAuditLog(
+        "version.upgrade_latest",
+        "",
+        `Upgraded latest instances to v${supRes.data?.latestVersion || "unknown"}`,
+        getActorEmail(e)
+    );
+    return e.json(200, supRes.data);
+});
+
+// Recent operator/supervisor audit logs
+routerAdd("GET", "/api/host/audit", (e) => {
+    const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { listAuditLogs } = require(`${__hooks}/pages/utils/pocket.js`);
+    let limit = 50;
+    try {
+        const q = Number(e.requestInfo()?.query?.limit);
+        if (q > 0) limit = q;
+    } catch (_) {}
+    return e.json(200, { items: listAuditLogs(limit) });
 });

@@ -1,17 +1,27 @@
 <script setup>
 import { onBeforeUnmount, onMounted } from 'vue';
+import { useRouter } from 'vue-router';
 import SiteNavbar from './components/layout/SiteNavbar.vue';
 import SiteSidebar from './components/layout/SiteSidebar.vue';
 import SiteFooter from './components/layout/SiteFooter.vue';
 import { drawerOpen } from './router';
+import { useAuthStore } from './stores/auth';
 import { useConfigStore } from './stores/config';
 import { useThemeStore } from './stores/theme';
 
+const router = useRouter();
+const authStore = useAuthStore();
 const configStore = useConfigStore();
 const themeStore = useThemeStore();
 
 function handleThemeEvent(evt) {
     themeStore.syncFromDom(evt);
+}
+
+function handleLogout() {
+    authStore.logout();
+    drawerOpen.value = false;
+    router.push('/login');
 }
 
 onMounted(() => {
@@ -26,25 +36,27 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <a
-        href="#main-content"
-        class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-4 focus:left-4 focus:p-4 focus:bg-primary focus:text-primary-content focus:rounded-md focus:shadow-lg"
-    >
-        Skip to main content
-    </a>
     <div class="drawer flex-1">
         <input id="my-drawer-3" v-model="drawerOpen" type="checkbox" class="drawer-toggle" aria-label="Toggle navigation drawer" />
         <div class="drawer-content flex min-h-full flex-col">
             <SiteNavbar
                 :navigation="configStore.navigation"
                 :current-theme="themeStore.currentTheme"
+                :is-authenticated="authStore.isAuthenticated"
+                :user-email="authStore.user?.email || ''"
                 @toggle-theme="themeStore.toggleTheme()"
+                @logout="handleLogout"
             />
-            <main id="main-content" tabindex="-1" class="flex-1 pt-16">
-                <router-view :key="$route.name || $route.path" />
+            <main id="main-content" tabindex="-1" class="flex-1 pt-20 pb-10">
+                <router-view />
             </main>
         </div>
-        <SiteSidebar :navigation="configStore.navigation" @close="drawerOpen = false" />
+        <SiteSidebar
+            :navigation="configStore.navigation"
+            :is-authenticated="authStore.isAuthenticated"
+            @close="drawerOpen = false"
+            @logout="handleLogout"
+        />
     </div>
-    <SiteFooter :socials="configStore.socials" :current-year="configStore.currentYear" />
+    <SiteFooter />
 </template>

@@ -1,0 +1,37 @@
+services:
+  pocket-host:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: pocket-host:latest
+    container_name: pocket-host
+    restart: unless-stopped
+    ports:
+      # Control-plane UI + subdomain reverse proxy port
+      - "${PORT:-8080}:8080"
+      # Expose an instance port range when ROUTING_MODE=port (LAN / no wildcard DNS)
+      - "18000-18020:18000-18020"
+    environment:
+      DATA_DIR: /data
+      PORT: "8080"
+      CONTROL_PORT: "8090"
+      SUPERVISOR_PORT: "8091"
+      INSTANCE_PORT_START: "18000"
+      INSTANCE_PORT_END: "18020"
+      # Use "port" for direct host:port links, or "subdomain" with wildcard DNS + BASE_DOMAIN
+      ROUTING_MODE: "${ROUTING_MODE:-port}"
+      BASE_DOMAIN: "${BASE_DOMAIN:-}"
+      PUBLIC_HOST: "${PUBLIC_HOST:-}"
+      # Initial control-plane superuser (optional; if omitted, initialize via /login on first boot)
+      ADMIN_EMAIL: "${ADMIN_EMAIL:-}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      # Optional GitHub token to avoid API rate limits when checking releases
+      GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
+      # Hours between background checks for "latest" instances (0 disables periodic auto-upgrade)
+      AUTO_UPDATE_INTERVAL_HOURS: "${AUTO_UPDATE_INTERVAL_HOURS:-6}"
+    volumes:
+      # Replace with a host path (e.g. /srv/pocket-host:/data) to browse instance subfolders directly
+      - pocket_host_data:/data
+
+volumes:
+  pocket_host_data:

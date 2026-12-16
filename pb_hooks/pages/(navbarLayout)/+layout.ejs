@@ -13,108 +13,35 @@
                     if (!saved) saved = localStorage.getItem('theme');
                     if (saved === 'nord' || saved === 'dark') {
                         document.documentElement.setAttribute('data-theme', saved);
-                        if (saved === 'dark') {
-                            document.documentElement.classList.add('dark');
-                        } else {
-                            document.documentElement.classList.remove('dark');
-                        }
+                        document.documentElement.classList.toggle('dark', saved === 'dark');
                     }
                 } catch (_) {}
             })();
         </script>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="description" content="<%= data.siteDescription %>" />
+        <title><%= data.pageTitle || data.siteName %></title>
 
-        <% data.metadata.forEach(function(ogTag) { %>
-            <% if (ogTag && ogTag.content) { %>
-                <% if (ogTag.name.startsWith('og:') || ogTag.name.startsWith('article:')) { %>
-        <meta property="<%= ogTag.name %>" content="<%= ogTag.content %>" />
-                <% } else { %>
-        <meta name="<%= ogTag.name %>" content="<%= ogTag.content %>" />
-                <% } %>
-            <% } %>
-        <% }); %>
-
-        <title><%= data.metadata.find(x => x.name === 'title')?.content || data.siteName %></title>
-        <% const canonicalUrl = data.metadata.find(x => x.name === 'og:url' || x.name === 'url')?.content; %>
-        <% if (canonicalUrl) { %>
-        <link rel="canonical" href="<%= canonicalUrl %>" />
-        <% } %>
-
-        <!-- Feeds & Sitemaps -->
-        <link rel="alternate" type="application/rss+xml" title="<%= data.siteName %> RSS Feed" href="/rss.xml" />
-        <link rel="sitemap" type="application/xml" title="Sitemap" href="/sitemap.xml" />
-
-        <!-- Mobile & Browser Theme Color -->
         <meta name="application-name" content="<%= data.siteName %>" />
-        <meta name="apple-mobile-web-app-title" content="<%= data.siteName %>" />
         <meta name="theme-color" content="#2D6392" media="(prefers-color-scheme: light)" />
         <meta name="theme-color" content="#0f141c" media="(prefers-color-scheme: dark)" />
 
-        <!-- Favicons & App Icons -->
         <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg" />
         <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png" />
         <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16x16.png" />
         <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
-        <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
         <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico" />
         <link rel="manifest" href="/site.webmanifest" />
 
-        <!-- Styles & Preconnects -->
         <%
-            const { buildLayoutContext } = require(`${__hooks}/pages/utils/blog.js`);
-            const { jsonLd, lcpPreload, viteAssets, appConfig } = buildLayoutContext(data);
+            const { buildLayoutContext } = require(`${__hooks}/pages/utils/routeHandlers.js`);
+            const { viteAssets, appConfig } = buildLayoutContext(data);
         %>
         <% (viteAssets.styles || []).forEach(function(href) { %>
         <link href="<%= href %>" rel="stylesheet" />
         <% }); %>
-        <% if (lcpPreload) { %>
-        <link rel="preload" as="image" href="<%= lcpPreload.href %>"<% if (lcpPreload.srcset) { %> imagesrcset="<%= lcpPreload.srcset %>" imagesizes="<%= lcpPreload.sizes %>"<% } %> fetchpriority="high" />
-        <% } %>
-        <link rel="preconnect" href="https://www.googletagmanager.com" crossorigin />
-        <link rel="dns-prefetch" href="https://www.googletagmanager.com" />
-
-        <!-- Structured Data (JSON-LD) -->
-        <% if (jsonLd) { %>
-        <script type="application/ld+json">
-<%- JSON.stringify(jsonLd, null, 2).replace(/</g, '\\u003c') %>
-        </script>
-        <% } %>
         <script id="app-config-data" type="application/json"><%- JSON.stringify(appConfig).replace(/</g, '\\u003c') %></script>
-        <script>
-            (function () {
-                var cfgEl = document.getElementById('app-config-data');
-                var baseUrl = '';
-                try {
-                    baseUrl = (cfgEl && JSON.parse(cfgEl.textContent || '{}').baseUrl) || '';
-                } catch (_) {}
-                baseUrl = String(baseUrl).replace(/\/+$/, '');
-                window.__imgFallback = function (img) {
-                    if (!img || !baseUrl) return;
-                    if (window.location.origin === baseUrl) return;
-                    var rawSrc = img.getAttribute('src') || '';
-                    if (!rawSrc.startsWith('/') || img.dataset.baseFallbackApplied === rawSrc) return;
-                    img.dataset.baseFallbackApplied = rawSrc;
-                    var rawSrcset = img.getAttribute('srcset') || '';
-                    if (rawSrcset) {
-                        var nextSrcset = rawSrcset
-                            .split(',')
-                            .map(function (entry) {
-                                var trimmed = entry.trim();
-                                if (!trimmed) return trimmed;
-                                var parts = trimmed.split(/\s+/);
-                                if (parts[0] && parts[0].startsWith('/')) {
-                                    parts[0] = baseUrl + parts[0];
-                                }
-                                return parts.join(' ');
-                            })
-                            .join(', ');
-                        img.setAttribute('srcset', nextSrcset);
-                    }
-                    img.setAttribute('src', baseUrl + rawSrc);
-                };
-            })();
-        </script>
         <% if (typeof data !== 'undefined' && data.initialRouteData) { %>
         <script id="initial-route-data" type="application/json"><%- JSON.stringify(data.initialRouteData).replace(/</g, '\\u003c') %></script>
         <% } %>
@@ -140,69 +67,31 @@
                     localStorage.setItem('theme', newTheme);
                 } catch (_) {}
                 document.cookie = `theme=${newTheme}; path=/; max-age=31536000; SameSite=Lax`;
-
-                if (newTheme === 'dark') {
-                    html.classList.add('dark');
-                } else {
-                    html.classList.remove('dark');
-                }
+                html.classList.toggle('dark', newTheme === 'dark');
 
                 syncThemeIcons(newTheme);
                 window.dispatchEvent(new CustomEvent('theme-change', { detail: newTheme }));
                 return newTheme;
             }
             window.toggleTheme = toggleTheme;
-
-            // Sync icons on page load and back/forward restore
             syncThemeIcons();
             document.addEventListener('DOMContentLoaded', () => syncThemeIcons());
             window.addEventListener('pageshow', () => syncThemeIcons());
-
-            // Register Service Worker for local caching and offline support
-            if ('serviceWorker' in navigator) {
-                window.addEventListener('load', () => {
-                    navigator.serviceWorker.register('/sw.js').catch((err) => {
-                        console.debug('SW registration skipped:', err);
-                    });
-                });
-            }
-        </script>
-        <!-- Google tag (gtag.js) -->
-        <script
-            async
-            src="https://www.googletagmanager.com/gtag/js?id=<%= data.gaMeasurementId %>"
-        ></script>
-        <script>
-            window.dataLayer = window.dataLayer || []
-            function gtag() {
-                dataLayer.push(arguments)
-            }
-            gtag('js', new Date())
-
-            gtag('config', '<%= data.gaMeasurementId %>', {
-                anonymize_ip: true,
-                allow_google_signals: false,
-                allow_ad_personalization_signals: false,
-                cookie_flags: 'SameSite=Lax;Secure'
-            })
         </script>
     </head>
 
-    <body class="flex min-h-screen flex-col">
+    <body class="flex min-h-screen flex-col bg-base-100 text-base-content">
         <div id="app" class="flex min-h-screen flex-col">
-            <a href="#main-content" class="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-4 focus:left-4 focus:p-4 focus:bg-primary focus:text-primary-content focus:rounded-md focus:shadow-lg">Skip to main content</a>
             <div class="drawer flex-1">
                 <input id="my-drawer-3" type="checkbox" class="drawer-toggle" aria-label="Toggle navigation drawer" />
                 <div class="drawer-content flex min-h-full flex-col">
-                    <!-- Navbar -->
                     <%- include('navbar.ejs') %>
-                    <main id="main-content" tabindex="-1" class="flex-1 pt-16">
+                    <main id="main-content" tabindex="-1" class="flex-1 pt-20 pb-10">
                         <%- slot %>
                     </main>
                 </div>
                 <%- include('sidebar.ejs') %>
             </div>
-
             <%- include('footer.ejs') %>
         </div>
     </body>

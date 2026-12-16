@@ -1,38 +1,18 @@
 {
-  "name": "justins-blog",
+  "name": "pocket-host",
   "private": true,
-  "version": "0.0.2",
+  "version": "1.0.0",
+  "description": "Self-hosted, Dockerized multi-instance PocketBase manager built with PocketPages, Vue 3, and a Node.js supervisor.",
   "scripts": {
-    "dev": "concurrently \"VITE_DEV=true vite\" \"VITE_DEV=true pocketbase serve --dir=pb_data --dev\"",
-    "start": "npm run build && pocketbase serve --dir=pb_data --dev",
-    "wsl": "wsl bash -c \"set -a && source .env && set +a && npm run dev\"",
+    "dev": "concurrently \"VITE_DEV=true vite\" \"VITE_DEV=true node supervisor/index.js\"",
+    "start": "node supervisor/index.js",
     "build": "vite build",
-    "push2": "npm run build && node scripts/patch-phio.mjs && npx phio deploy my-blog -e pb_data \"pb_data/**/*\" \"pb_migrations/*.db*\" package.json bun.lock bun.lockb patches \"patches/**/*\" \"tests/**/*\"",
-    "push": "npm run build && node scripts/patch-phio.mjs && npx phio deploy mlt-blog -e pb_data \"pb_data/**/*\" \"pb_migrations/*.db*\" package.json bun.lock bun.lockb patches \"patches/**/*\" \"tests/**/*\"",
-    "login": "npx phio login",
-    "update": "pocketbase update",
     "typegen": "node scripts/typegen.mjs",
-    "check": "node -c pb_hooks/main.pb.js && node -c pb_hooks/pages/+middleware.js && for f in pb_hooks/pages/utils/*.js pb_public/sw.js; do node -c \"$f\" || exit 1; done",
+    "check": "node -c pb_hooks/main.pb.js && node -c pb_hooks/pages/+middleware.js && for f in pb_hooks/pages/utils/*.js supervisor/*.js; do node -c \"$f\" || exit 1; done",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "node --test tests/*.test.js && vitest run",
-    "postinstall": "node scripts/patch-phio.mjs"
+    "test": "node --test tests/*.test.js && vitest run"
   },
-  "description": "Justin's personal blog using PocketPages and DaisyUI.",
-  "author": {
-    "name": "Justin Kim",
-    "github": "kimjust6"
-  },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/kimjust6/pocket-blog/"
-  },
-  "keywords": [
-    "pocketpages",
-    "blog",
-    "daisyui",
-    "justin kim"
-  ],
   "devDependencies": {
     "@tailwindcss/typography": "^0.5.16",
     "@vitejs/plugin-vue": "^5.2.4",
@@ -42,7 +22,6 @@
     "daisyui": "^4.12.23",
     "dotenv": "^17.2.3",
     "jsdom": "^25.0.1",
-    "phio": "^0.4.0",
     "prettier": "^3.6.2",
     "prettier-plugin-ejs": "^1.0.3",
     "prettier-plugin-tailwindcss": "^0.6.14",
@@ -50,10 +29,6 @@
     "vite": "^5.4.21",
     "vitest": "^2.1.9",
     "vue": "^3.5.47"
-  },
-  "overrides": {
-    "basic-ftp": "^6.2.1",
-    "chokidar": "^4.0.3"
   },
   "dependencies": {
     "pinia": "^2.3.1",
@@ -64,6 +39,8 @@
   },
   "files": [
     "pb_hooks",
+    "pb_migrations",
+    "supervisor",
     "*.md"
   ]
 }
