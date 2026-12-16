@@ -9,6 +9,8 @@ services:
     ports:
       # Control-plane UI + subdomain reverse proxy port
       - "${PORT:-8080}:8080"
+      # Embedded SFTP server for pushing PocketPages projects
+      - "${SFTP_PORT:-2222}:2222"
       # Expose an instance port range when ROUTING_MODE=port (LAN / no wildcard DNS)
       - "18000-18020:18000-18020"
     environment:
@@ -16,6 +18,10 @@ services:
       PORT: "8080"
       CONTROL_PORT: "8090"
       SUPERVISOR_PORT: "8091"
+      SFTP_ENABLED: "${SFTP_ENABLED:-true}"
+      SFTP_PORT: "2222"
+      SFTP_USER: "${SFTP_USER:-}"
+      SFTP_PASS: "${SFTP_PASS:-}"
       INSTANCE_PORT_START: "18000"
       INSTANCE_PORT_END: "18020"
       # Use "port" for direct host:port links, or "subdomain" with wildcard DNS + BASE_DOMAIN

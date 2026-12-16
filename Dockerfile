@@ -54,6 +54,8 @@ ENV NODE_ENV=production \
     PORT=8080 \
     CONTROL_PORT=8090 \
     SUPERVISOR_PORT=8091 \
+    SFTP_ENABLED=true \
+    SFTP_PORT=2222 \
     INSTANCE_PORT_START=18000 \
     INSTANCE_PORT_END=18999 \
     CONTROL_PB_BIN=/usr/local/bin/pocketbase
@@ -61,7 +63,7 @@ ENV NODE_ENV=production \
 RUN mkdir -p /data
 VOLUME ["/data"]
 
-EXPOSE 8080
+EXPOSE 8080 2222
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"

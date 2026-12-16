@@ -7,6 +7,7 @@ const { createVersionManager } = require("./versions.js");
 const { createProcessManager } = require("./processManager.js");
 const { startIpcServer } = require("./ipcServer.js");
 const { startProxyServer } = require("./proxy.js");
+const { startSftpServer } = require("./sftpServer.js");
 
 async function main() {
     const config = loadConfig(process.env);
@@ -17,12 +18,17 @@ async function main() {
 
     let ipcServer = null;
     let proxyServer = null;
+    let sftpServer = null;
     let autoUpdateTimer = null;
 
     async function cleanupResources() {
         if (autoUpdateTimer) {
             clearInterval(autoUpdateTimer);
             autoUpdateTimer = null;
+        }
+        if (sftpServer) {
+            await new Promise((r) => sftpServer.close(() => r()));
+            sftpServer = null;
         }
         if (proxyServer) {
             await new Promise((r) => proxyServer.close(() => r()));
@@ -50,6 +56,11 @@ async function main() {
                 config.baseDomain ? `, baseDomain=${config.baseDomain}` : ""
             })`
         );
+
+        if (config.sftpEnabled) {
+            sftpServer = await startSftpServer(config);
+            console.log(`[supervisor] SFTP server listening on 0.0.0.0:${config.sftpPort}`);
+        }
     } catch (err) {
         if (err && err.code === "EADDRINUSE") {
             console.error(

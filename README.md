@@ -15,6 +15,7 @@ A self-hosted, Dockerized **multi-instance PocketBase manager** built for **Port
 - **Initial Superuser Provisioning:** Optionally create an initial superuser (`superuserEmail` / `superuserPassword`) when spinning up a new instance (supports PocketBase `>=0.23` `superuser upsert` with automatic fallback for older releases).
 - **Live Console Log Streaming (SSE):** View real-time `stdout`, `stderr`, and system lifecycle events per instance in the detail drawer (last 500 lines buffered in memory and streamed via Server-Sent Events).
 - **Snapshot Backups:** Create on-demand compressed `.tar.gz` backups of any instance's `pb_data/` into `<DATA_DIR>/instances/<slug>/backups/`.
+- **Built-in SFTP Server & Production Push CLI:** Upload existing PocketPages projects directly into `/<slug>/` over SFTP (port `2222`), with [scripts/push.js](scripts/push.js) (`npm run push`) to build production assets, bundle production-only `node_modules`, and restart the target instance.
 - **Safe Deletion:** Deleting an instance requires typing its slug to confirm and lets you choose whether to keep or remove its `/data/instances/<slug>` directory on disk.
 
 ### PocketBase Version Manager & `"Always Latest"` Mode
@@ -75,6 +76,10 @@ See [.env.example](.env.example) and [docker-compose.yml](docker-compose.yml):
 | `PORT` | `8080` | External port for the Control Plane UI, `/healthz`, and subdomain proxy |
 | `CONTROL_PORT` | `8090` | Internal loopback port for Control-Plane PocketBase |
 | `SUPERVISOR_PORT` | `8091` | Internal loopback port for Supervisor IPC |
+| `SFTP_ENABLED` | `true` | Enable or disable the embedded SFTP server (`false` to disable) |
+| `SFTP_PORT` | `2222` | Port for the embedded SFTP server (jailed to `DATA_DIR/instances/`) |
+| `SFTP_USER` / `SFTP_PASS` | `""` | Optional dedicated SFTP credentials (otherwise authenticates against control-plane `_superusers`) |
+| `SFTP_ALLOW_PB_DATA` | `false` | Set `true` to allow SFTP writes/deletes inside `pb_data/` (blocked by default for SQLite safety) |
 | `INSTANCE_PORT_START` | `18000` | First port allocated to managed PocketBase instances |
 | `INSTANCE_PORT_END` | `18999` (`18020` in compose) | Last port allocated to managed PocketBase instances |
 | `ROUTING_MODE` | `port` (`subdomain` if `BASE_DOMAIN` set) | `port` for `host:port` access, or `subdomain` for `<slug>.<BASE_DOMAIN>` |
@@ -125,3 +130,30 @@ npm test        # Run Node unit tests (tests/*.test.js) and Vitest store tests
 4. **First Sign-In:**
    - If `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set, sign in at `/login`.
    - Otherwise, visit `http://<your-host>:8080/` to create the initial superuser via the one-time setup form.
+
+---
+
+## Pushing a PocketPages Project via SFTP
+
+PocketHost runs an embedded SFTP server on `SFTP_PORT` (default `2222`) jailed to `/data/instances/`. Each instance `<slug>` appears at `/<slug>/`, and writes inside `pb_data/` are blocked by default so live SQLite databases cannot be corrupted by an upload.
+
+You can connect with any SFTP client using your control-plane superuser email/password (or `SFTP_USER`/`SFTP_PASS`, or SSH public keys in `/data/control/authorized_keys`), or use the included push CLI:
+
+```bash
+npm run push -- \
+  --dir /path/to/your-pocketpages-project \
+  --slug my-app \
+  --host your-portainer-host \
+  --port 2222 \
+  --user admin@pockethost.local \
+  --password "your-password" \
+  --clean \
+  --restart
+```
+
+What `scripts/push.js` (`pocket-host-push`) does:
+1. Runs `npm run build` in the target project (unless `--skip-build` is passed).
+2. Stages `pb_hooks/`, `pb_migrations/` (excluding local `*.db*`), `pb_public/`, `package.json`, and `package-lock.json`.
+3. Installs **production-only** `node_modules` (`npm ci --omit=dev --ignore-scripts`, falling back to copying local `node_modules` if offline) so dev tools like Vite/Vitest are not uploaded.
+4. Uploads the bundle to `/<slug>/` over SFTP (with `--clean` optionally pruning old `pb_hooks/`, `pb_public/`, `pb_migrations/`, and `node_modules/` without touching `pb_data/` or `backups/`).
+5. Optionally restarts the instance via `/api/host/instances/<slug>/restart` when `--restart` is set.

@@ -3,12 +3,16 @@
   "private": true,
   "version": "1.0.0",
   "description": "Self-hosted, Dockerized multi-instance PocketBase manager built with PocketPages, Vue 3, and a Node.js supervisor.",
+  "bin": {
+    "pocket-host-push": "scripts/push.js"
+  },
   "scripts": {
     "dev": "concurrently \"VITE_DEV=true vite\" \"VITE_DEV=true node supervisor/index.js\"",
     "start": "node supervisor/index.js",
     "build": "vite build",
+    "push": "node scripts/push.js",
     "typegen": "node scripts/typegen.mjs",
-    "check": "node -c pb_hooks/main.pb.js && node -c pb_hooks/pages/+middleware.js && for f in pb_hooks/pages/utils/*.js supervisor/*.js; do node -c \"$f\" || exit 1; done",
+    "check": "node -c pb_hooks/main.pb.js && node -c pb_hooks/pages/+middleware.js && for f in pb_hooks/pages/utils/*.js supervisor/*.js scripts/push.js; do node -c \"$f\" || exit 1; done",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test tests/*.test.js && vitest run"
@@ -35,12 +39,15 @@
     "pocketbase": "^0.26.6",
     "pocketpages": ">=0.22.3",
     "pocketpages-plugin-js-sdk": "^0.2.0",
+    "ssh2": "^1.17.0",
+    "ssh2-sftp-client": "^13.0.1",
     "vue-router": "^4.6.5"
   },
   "files": [
     "pb_hooks",
     "pb_migrations",
     "supervisor",
+    "scripts/push.js",
     "*.md"
   ]
 }
