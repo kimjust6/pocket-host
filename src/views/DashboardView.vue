@@ -1,21 +1,74 @@
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { useConfigStore } from '../stores/config';
 import { useHostStore } from '../stores/host';
 import CreateInstanceModal from '../components/CreateInstanceModal.vue';
 import InstanceDetailDrawer from '../components/InstanceDetailDrawer.vue';
 
+const VALID_DRAWER_TABS = new Set(['settings', 'logs', 'danger']);
+
+const route = useRoute();
+const router = useRouter();
 const configStore = useConfigStore();
 const hostStore = useHostStore();
 
-const createModalOpen = ref(false);
 const createSubmitting = ref(false);
 const createError = ref('');
-const selectedSlug = ref('');
 const actionMessage = ref('');
 
-function selectedInstance() {
-    return hostStore.instances.find((i) => i.slug === selectedSlug.value) || null;
+const selectedSlug = computed(() => (typeof route.query.project === 'string' ? route.query.project : ''));
+const activeTab = computed(() => {
+    const tab = typeof route.query.tab === 'string' ? route.query.tab : '';
+    return VALID_DRAWER_TABS.has(tab) ? tab : 'settings';
+});
+const createModalOpen = computed(() => route.query.panel === 'create' && !selectedSlug.value);
+const selectedInstance = computed(() => hostStore.instances.find((i) => i.slug === selectedSlug.value) || null);
+
+function updateQuery(patch) {
+    const nextQuery = { ...route.query };
+    for (const [key, value] of Object.entries(patch)) {
+        if (value === null || value === undefined || value === '') {
+            delete nextQuery[key];
+        } else {
+            nextQuery[key] = value;
+        }
+    }
+
+    const currentKeys = Object.keys(route.query);
+    const nextKeys = Object.keys(nextQuery);
+    const unchanged =
+        currentKeys.length === nextKeys.length &&
+        nextKeys.every((key) => String(route.query[key] ?? '') === String(nextQuery[key] ?? ''));
+
+    if (!unchanged) {
+        router.push({ query: nextQuery });
+    }
+}
+
+function openInstanceDrawer(slug, tab = 'settings') {
+    updateQuery({
+        project: slug,
+        tab: VALID_DRAWER_TABS.has(tab) ? tab : 'settings',
+        panel: null,
+    });
+}
+
+function setDrawerTab(tab) {
+    if (!selectedSlug.value) return;
+    updateQuery({ tab: VALID_DRAWER_TABS.has(tab) ? tab : 'settings' });
+}
+
+function closeInstanceDrawer() {
+    updateQuery({ project: null, tab: null });
+}
+
+function openCreateModal() {
+    updateQuery({ panel: 'create', project: null, tab: null });
+}
+
+function closeCreateModal() {
+    updateQuery({ panel: null });
 }
 
 function statusBadgeClass(status) {
@@ -48,7 +101,7 @@ async function handleCreate(payload) {
     createSubmitting.value = true;
     try {
         await hostStore.createInstance(payload);
-        createModalOpen.value = false;
+        closeCreateModal();
     } catch (err) {
         createError.value = err.message || 'Failed to create instance.';
     } finally {
@@ -69,7 +122,7 @@ async function handleBackup(slug, done) {
 
 async function handleDelete(slug, deleteFiles) {
     await hostStore.deleteInstance(slug, deleteFiles);
-    selectedSlug.value = '';
+    closeInstanceDrawer();
     actionMessage.value = `Deleted "${slug}".`;
 }
 
@@ -104,7 +157,7 @@ async function handleUpgradeAll() {
                 <button type="button" class="btn btn-ghost btn-sm" :disabled="hostStore.loadingInstances" @click="loadData">
                     Refresh
                 </button>
-                <button type="button" class="btn btn-primary btn-sm" @click="createModalOpen = true">
+                <button type="button" class="btn btn-primary btn-sm" @click="openCreateModal">
                     + New Instance
                 </button>
             </div>
@@ -169,7 +222,7 @@ async function handleUpgradeAll() {
                 Spin up your first isolated PocketBase server with pinned or auto-updating versions.
             </p>
             <div class="mt-4">
-                <button type="button" class="btn btn-primary btn-sm" @click="createModalOpen = true">
+                <button type="button" class="btn btn-primary btn-sm" @click="openCreateModal">
                     Create First Instance
                 </button>
             </div>
@@ -246,7 +299,7 @@ async function handleUpgradeAll() {
                             <button
                                 type="button"
                                 class="btn btn-ghost btn-xs"
-                                @click="selectedSlug = inst.slug"
+                                @click="openInstanceDrawer(inst.slug)"
                             >
                                 Logs &amp; Settings
                             </button>
@@ -272,16 +325,18 @@ async function handleUpgradeAll() {
             :latest-version="hostStore.latestVersion"
             :submitting="createSubmitting"
             :error="createError"
-            @close="createModalOpen = false"
+            @close="closeCreateModal"
             @submit="handleCreate"
         />
 
         <InstanceDetailDrawer
-            :instance="selectedInstance()"
+            :instance="selectedInstance"
             :versions="hostStore.versions"
             :latest-version="hostStore.latestVersion"
             :busy="Boolean(selectedSlug && hostStore.busySlugs[selectedSlug])"
-            @close="selectedSlug = ''"
+            :tab="activeTab"
+            @close="closeInstanceDrawer"
+            @update:tab="setDrawerTab"
             @update="handleUpdate"
             @backup="handleBackup"
             @delete="handleDelete"

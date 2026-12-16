@@ -1,17 +1,27 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { hostApi } from '../services/hostApi';
+import { ENV_KEY_REGEX, mergeEnvRows, parseEnvText } from '../utils/envParser';
 
 const props = defineProps({
     instance: { type: Object, default: null },
     versions: { type: Array, default: () => [] },
     latestVersion: { type: String, default: '' },
     busy: { type: Boolean, default: false },
+    tab: { type: String, default: 'settings' },
 });
 
-const emit = defineEmits(['close', 'update', 'backup', 'delete']);
+const emit = defineEmits(['close', 'update', 'backup', 'delete', 'update:tab']);
 
-const ENV_KEY_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const VALID_TABS = ['settings', 'logs', 'danger'];
+const activeTab = computed(() => (VALID_TABS.includes(props.tab) ? props.tab : 'settings'));
+
+function selectTab(nextTab) {
+    const normalized = VALID_TABS.includes(nextTab) ? nextTab : 'settings';
+    if (normalized !== activeTab.value) {
+        emit('update:tab', normalized);
+    }
+}
 
 const logs = ref([]);
 const logError = ref('');
@@ -20,6 +30,8 @@ const pinnedVersion = ref('');
 const autostart = ref(true);
 const envRows = ref([]);
 const envError = ref('');
+const pasteBoxOpen = ref(false);
+const pasteText = ref('');
 const deleteConfirmSlug = ref('');
 const deleteFiles = ref(true);
 const backupMessage = ref('');
@@ -47,6 +59,8 @@ watch(
         logs.value = [];
         logError.value = '';
         envError.value = '';
+        pasteBoxOpen.value = false;
+        pasteText.value = '';
         deleteConfirmSlug.value = '';
         backupMessage.value = '';
         if (!inst) return;
@@ -81,6 +95,40 @@ function addEnvRow() {
 
 function removeEnvRow(idx) {
     envRows.value = envRows.value.filter((_, i) => i !== idx);
+}
+
+function importEnvText(text, replaceIndex = -1) {
+    const entries = parseEnvText(text);
+    if (entries.length === 0) return false;
+    envError.value = '';
+    envRows.value = mergeEnvRows(envRows.value, entries, replaceIndex);
+    return true;
+}
+
+function handleRowKeyPaste(evt, idx) {
+    const text = evt.clipboardData?.getData('text') || '';
+    if (!text.includes('=')) return;
+    if (importEnvText(text, idx)) {
+        evt.preventDefault();
+    }
+}
+
+function handleBulkPaste(evt) {
+    const text = evt.clipboardData?.getData('text') || '';
+    if (importEnvText(text)) {
+        evt.preventDefault();
+        pasteText.value = '';
+        pasteBoxOpen.value = false;
+    }
+}
+
+function handleApplyPasteText() {
+    if (importEnvText(pasteText.value)) {
+        pasteText.value = '';
+        pasteBoxOpen.value = false;
+    } else {
+        envError.value = 'No valid KEY=VALUE lines found in pasted text.';
+    }
 }
 
 function handleSaveSettings() {
@@ -134,9 +182,43 @@ function handleDelete() {
                 </button>
             </header>
 
+            <div role="tablist" class="tabs tabs-bordered px-6 pt-2 border-b border-base-content/10 bg-base-200">
+                <button
+                    type="button"
+                    role="tab"
+                    class="tab text-xs font-medium"
+                    :class="{ 'tab-active': activeTab === 'settings' }"
+                    :aria-selected="activeTab === 'settings'"
+                    @click="selectTab('settings')"
+                >
+                    Settings
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    class="tab text-xs font-medium gap-1.5"
+                    :class="{ 'tab-active': activeTab === 'logs' }"
+                    :aria-selected="activeTab === 'logs'"
+                    @click="selectTab('logs')"
+                >
+                    Logs
+                    <span class="badge badge-xs badge-ghost font-mono">{{ logs.length }}</span>
+                </button>
+                <button
+                    type="button"
+                    role="tab"
+                    class="tab text-xs font-medium text-error"
+                    :class="{ 'tab-active': activeTab === 'danger' }"
+                    :aria-selected="activeTab === 'danger'"
+                    @click="selectTab('danger')"
+                >
+                    Danger Zone
+                </button>
+            </div>
+
             <div class="flex-1 overflow-y-auto p-6 space-y-6">
                 <!-- Version, Environment Variables & Boot Settings -->
-                <section class="card bg-base-100 border border-base-content/10">
+                <section v-show="activeTab === 'settings'" class="card bg-base-100 border border-base-content/10">
                     <div class="card-body p-4 space-y-4">
                         <h3 class="font-semibold text-sm">Settings &amp; Lifecycle</h3>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -166,9 +248,33 @@ function handleDelete() {
                                         Passed to this PocketBase process (restarts automatically if running).
                                     </p>
                                 </div>
-                                <button type="button" class="btn btn-ghost btn-xs" @click="addEnvRow">
-                                    + Add Variable
-                                </button>
+                                <div class="flex items-center gap-1.5">
+                                    <button type="button" class="btn btn-ghost btn-xs" @click="pasteBoxOpen = !pasteBoxOpen">
+                                        {{ pasteBoxOpen ? 'Hide Paste' : 'Paste .env' }}
+                                    </button>
+                                    <button type="button" class="btn btn-ghost btn-xs" @click="addEnvRow">
+                                        + Add Variable
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div v-if="pasteBoxOpen" class="rounded-lg bg-base-200 border border-base-content/10 p-3 space-y-2">
+                                <textarea
+                                    v-model="pasteText"
+                                    rows="4"
+                                    placeholder="Paste .env contents here (e.g. PORT=8080) — populates automatically on paste"
+                                    aria-label="Paste .env contents"
+                                    class="textarea textarea-bordered textarea-xs font-mono w-full bg-base-100"
+                                    @paste="handleBulkPaste"
+                                ></textarea>
+                                <div class="flex justify-end gap-2">
+                                    <button type="button" class="btn btn-ghost btn-xs" @click="pasteBoxOpen = false; pasteText = ''">
+                                        Cancel
+                                    </button>
+                                    <button type="button" class="btn btn-primary btn-xs" @click="handleApplyPasteText">
+                                        Import Variables
+                                    </button>
+                                </div>
                             </div>
 
                             <div v-if="envRows.length === 0" class="text-xs opacity-60 py-1">
@@ -183,6 +289,7 @@ function handleDelete() {
                                         placeholder="KEY_NAME"
                                         aria-label="Environment variable name"
                                         class="input input-bordered input-xs font-mono w-40 sm:w-48 bg-base-200"
+                                        @paste="handleRowKeyPaste($event, idx)"
                                     />
                                     <input
                                         v-model="row.value"
@@ -224,13 +331,13 @@ function handleDelete() {
                 </section>
 
                 <!-- Live Logs -->
-                <section class="space-y-2">
+                <section v-show="activeTab === 'logs'" class="space-y-2 flex flex-col h-full">
                     <div class="flex items-center justify-between">
                         <h3 class="font-semibold text-sm">Live Console Output</h3>
                         <span class="badge badge-sm badge-ghost font-mono">{{ logs.length }} lines</span>
                     </div>
                     <div v-if="logError" class="text-xs text-warning">{{ logError }}</div>
-                    <div class="rounded-xl bg-neutral text-neutral-content p-3 font-mono text-xs h-72 overflow-y-auto space-y-1">
+                    <div class="rounded-xl bg-neutral text-neutral-content p-3 font-mono text-xs flex-1 min-h-72 overflow-y-auto space-y-1">
                         <div v-if="logs.length === 0" class="opacity-60">Waiting for log output…</div>
                         <div v-for="(entry, idx) in logs" :key="idx" class="leading-relaxed break-all">
                             <span class="opacity-50">[{{ entry.ts?.slice(11, 19) }}]</span>
@@ -246,7 +353,7 @@ function handleDelete() {
                 </section>
 
                 <!-- Danger Zone -->
-                <section class="card bg-error/10 border border-error/30">
+                <section v-show="activeTab === 'danger'" class="card bg-error/10 border border-error/30">
                     <div class="card-body p-4 space-y-3">
                         <h3 class="font-semibold text-sm text-error">Danger Zone</h3>
                         <label class="label cursor-pointer justify-start gap-2 p-0">
