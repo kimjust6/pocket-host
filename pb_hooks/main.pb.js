@@ -142,6 +142,7 @@ routerAdd("POST", "/api/host/instances", (e) => {
         slugifyName,
         validateSlug,
         validateVersionSelection,
+        validateEnvVars,
         serializeInstanceRecord,
         mergeRuntimeState,
     } = require(`${__hooks}/pages/utils/instances.js`);
@@ -164,6 +165,11 @@ routerAdd("POST", "/api/host/instances", (e) => {
     const versionCheck = validateVersionSelection(body.versionMode || "latest", body.pinnedVersion || "");
     if (!versionCheck.valid) {
         return e.json(400, { error: versionCheck.error });
+    }
+
+    const envCheck = validateEnvVars(body.envVars);
+    if (!envCheck.valid) {
+        return e.json(400, { error: envCheck.error });
     }
 
     const superuserEmail = String(body.superuserEmail || "").trim();
@@ -194,6 +200,7 @@ routerAdd("POST", "/api/host/instances", (e) => {
             pinnedVersion: versionCheck.pinnedVersion,
             resolvedVersion: versionCheck.pinnedVersion,
             autostart,
+            envVars: envCheck.envVars,
             status: startNow ? "starting" : "stopped",
         });
     } catch (err) {
@@ -210,6 +217,7 @@ routerAdd("POST", "/api/host/instances", (e) => {
             pinnedVersion: versionCheck.pinnedVersion,
             autostart,
             startNow,
+            envVars: envCheck.envVars,
             superuserEmail,
             superuserPassword,
         },
@@ -252,7 +260,13 @@ routerAdd("PATCH", "/api/host/instances/{slug}", (e) => {
     }
 
     const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { validateVersionSelection, serializeInstanceRecord, mergeRuntimeState } = require(`${__hooks}/pages/utils/instances.js`);
+    const {
+        validateVersionSelection,
+        validateEnvVars,
+        parseEnvVarsField,
+        serializeInstanceRecord,
+        mergeRuntimeState,
+    } = require(`${__hooks}/pages/utils/instances.js`);
     const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
 
     const slug = e.request.pathValue("slug");
@@ -281,6 +295,18 @@ routerAdd("PATCH", "/api/host/instances/{slug}", (e) => {
         patch.autostart = body.autostart;
     }
 
+    let nextEnvVars = parseEnvVarsField(record.get("envVars"));
+    let envChanged = false;
+    if (body.envVars !== undefined) {
+        const envCheck = validateEnvVars(body.envVars);
+        if (!envCheck.valid) {
+            return e.json(400, { error: envCheck.error });
+        }
+        envChanged = JSON.stringify(nextEnvVars) !== JSON.stringify(envCheck.envVars);
+        nextEnvVars = envCheck.envVars;
+        patch.envVars = nextEnvVars;
+    }
+
     const supRes = callSupervisor(
         "PATCH",
         `/internal/instances/${encodeURIComponent(slug)}`,
@@ -288,6 +314,8 @@ routerAdd("PATCH", "/api/host/instances/{slug}", (e) => {
             versionMode: patch.versionMode,
             pinnedVersion: patch.pinnedVersion,
             autostart: patch.autostart ?? record.getBool("autostart"),
+            envVars: nextEnvVars,
+            envChanged,
             applyImmediately: body.applyImmediately !== false,
         },
         120
@@ -344,7 +372,7 @@ routerAdd("POST", "/api/host/instances/{slug}/{action}", (e) => {
     }
 
     const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { serializeInstanceRecord, mergeRuntimeState } = require(`${__hooks}/pages/utils/instances.js`);
+    const { parseEnvVarsField, serializeInstanceRecord, mergeRuntimeState } = require(`${__hooks}/pages/utils/instances.js`);
     const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
 
     const slug = e.request.pathValue("slug");
@@ -361,6 +389,7 @@ routerAdd("POST", "/api/host/instances/{slug}/{action}", (e) => {
             versionMode: record.getString("versionMode"),
             pinnedVersion: record.getString("pinnedVersion"),
             autostart: record.getBool("autostart"),
+            envVars: parseEnvVarsField(record.get("envVars")),
         },
         120
     );

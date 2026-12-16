@@ -66,25 +66,32 @@ function startIpcServer(config, processManager, versionManager) {
                     const body = await readJson(req);
                     let instance;
                     let upgraded = false;
-                    if (body.applyImmediately !== false) {
-                        const current = processManager.getRuntimeSnapshot(slug);
-                        if (current.status === "running") {
-                            const targetVer =
-                                body.versionMode === "pinned"
-                                    ? body.pinnedVersion
-                                    : await versionManager.resolveLatestVersion(false);
-                            if (targetVer !== current.resolvedVersion) {
-                                const resUpgrade = await processManager.upgradeInstanceToVersion(
-                                    {
-                                        slug,
-                                        port: current.port,
-                                        versionMode: body.versionMode,
-                                        pinnedVersion: body.pinnedVersion,
-                                    },
-                                    targetVer
-                                );
-                                upgraded = Boolean(resUpgrade.upgraded);
-                            }
+                    const current = processManager.getRuntimeSnapshot(slug);
+                    if (body.applyImmediately !== false && current.status === "running") {
+                        const targetVer =
+                            body.versionMode === "pinned"
+                                ? body.pinnedVersion
+                                : await versionManager.resolveLatestVersion(false);
+                        if (targetVer !== current.resolvedVersion) {
+                            const resUpgrade = await processManager.upgradeInstanceToVersion(
+                                {
+                                    slug,
+                                    port: current.port,
+                                    versionMode: body.versionMode,
+                                    pinnedVersion: body.pinnedVersion,
+                                    envVars: body.envVars,
+                                },
+                                targetVer
+                            );
+                            upgraded = Boolean(resUpgrade.upgraded);
+                        } else if (body.envChanged) {
+                            await processManager.restartInstance({
+                                slug,
+                                port: current.port,
+                                versionMode: body.versionMode,
+                                pinnedVersion: body.pinnedVersion,
+                                envVars: body.envVars,
+                            });
                         }
                     }
                     instance = processManager.getRuntimeSnapshot(slug);

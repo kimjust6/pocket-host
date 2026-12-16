@@ -102,6 +102,97 @@ function allocateNextPort(
     throw new Error(`No available instance ports in range ${startPort}-${endPort}`);
 }
 
+const ENV_KEY_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const RESERVED_ENV_KEYS = new Set([
+    "SUPERVISOR_TOKEN",
+    "SUPERVISOR_PORT",
+    "CONTROL_PORT",
+    "DATA_DIR",
+    "CONTROL_PB_BIN",
+    "PATH",
+]);
+
+/**
+ * Normalize a stored `envVars` field (plain object, JSON string, or null) into `{ [key]: string }`.
+ * @param {unknown} raw
+ * @returns {Record<string, string>}
+ */
+function parseEnvVarsField(raw) {
+    if (!raw) return {};
+    let obj = raw;
+    if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        if (!trimmed) return {};
+        try {
+            obj = JSON.parse(trimmed);
+        } catch (_) {
+            return {};
+        }
+    }
+    if (typeof obj !== "object" || Array.isArray(obj)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(obj)) {
+        if (typeof k === "string" && ENV_KEY_REGEX.test(k) && !RESERVED_ENV_KEYS.has(k)) {
+            out[k] = v == null ? "" : String(v);
+        }
+    }
+    return out;
+}
+
+/**
+ * Validate an object or `[{ key, value }]` array of instance environment variables.
+ * @param {unknown} input
+ * @returns {{ valid: boolean, envVars: Record<string, string>, error?: string }}
+ */
+function validateEnvVars(input) {
+    if (input === undefined || input === null || input === "") {
+        return { valid: true, envVars: {} };
+    }
+
+    let entries = [];
+    if (Array.isArray(input)) {
+        entries = input.map((item) => [String(item?.key || "").trim(), item?.value ?? ""]);
+    } else if (typeof input === "object") {
+        entries = Object.entries(input).map(([k, v]) => [String(k).trim(), v ?? ""]);
+    } else {
+        return { valid: false, envVars: {}, error: "envVars must be an object of key/value pairs." };
+    }
+
+    if (entries.length > 100) {
+        return { valid: false, envVars: {}, error: "A maximum of 100 environment variables is allowed per instance." };
+    }
+
+    const normalized = {};
+    for (const [key, rawVal] of entries) {
+        if (!key) continue;
+        if (key.length > 128 || !ENV_KEY_REGEX.test(key)) {
+            return {
+                valid: false,
+                envVars: {},
+                error: `Invalid environment variable name "${key}". Use letters, numbers, and underscores (starting with a letter or _).`,
+            };
+        }
+        if (RESERVED_ENV_KEYS.has(key)) {
+            return {
+                valid: false,
+                envVars: {},
+                error: `Environment variable "${key}" is reserved by PocketHost.`,
+            };
+        }
+        const val = String(rawVal);
+        if (val.length > 8192) {
+            return {
+                valid: false,
+                envVars: {},
+                error: `Value for "${key}" exceeds 8192 characters.`,
+            };
+        }
+        normalized[key] = val;
+    }
+
+    return { valid: true, envVars: normalized };
+}
+
 /**
  * Convert a PocketBase `instances` Record (or plain object) into a serialized DTO.
  * @param {Object} record
@@ -120,6 +211,7 @@ function serializeInstanceRecord(record) {
         pinnedVersion: String(get("pinnedVersion", "")),
         resolvedVersion: String(get("resolvedVersion", "")),
         autostart: Boolean(get("autostart", true)),
+        envVars: parseEnvVarsField(get("envVars", {})),
         status: String(get("status", "stopped")),
         lastError: String(get("lastError", "")),
         lastStartedAt: String(get("lastStartedAt", "")),
@@ -165,6 +257,8 @@ module.exports = {
     validateSemver,
     validateVersionSelection,
     allocateNextPort,
+    parseEnvVarsField,
+    validateEnvVars,
     serializeInstanceRecord,
     mergeRuntimeState,
 };

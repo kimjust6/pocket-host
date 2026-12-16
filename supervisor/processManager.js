@@ -7,6 +7,35 @@ const { resolveSafeInstanceDir } = require("./config.js");
 
 const execFileAsync = promisify(execFile);
 const MAX_LOG_LINES = 500;
+const ENV_KEY_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const STRIPPED_HOST_ENV_KEYS = new Set([
+    "SUPERVISOR_TOKEN",
+    "SUPERVISOR_PORT",
+    "CONTROL_PORT",
+    "ADMIN_EMAIL",
+    "ADMIN_PASSWORD",
+    "GITHUB_TOKEN",
+    "SFTP_USER",
+    "SFTP_PASS",
+    "CONTROL_PB_BIN",
+]);
+
+function buildInstanceSpawnEnv(instanceEnvVars = {}) {
+    const base = {};
+    for (const [k, v] of Object.entries(process.env)) {
+        if (!STRIPPED_HOST_ENV_KEYS.has(k) && v !== undefined) {
+            base[k] = v;
+        }
+    }
+    if (instanceEnvVars && typeof instanceEnvVars === "object" && !Array.isArray(instanceEnvVars)) {
+        for (const [k, v] of Object.entries(instanceEnvVars)) {
+            if (ENV_KEY_REGEX.test(k) && !STRIPPED_HOST_ENV_KEYS.has(k) && k !== "PATH") {
+                base[k] = v == null ? "" : String(v);
+            }
+        }
+    }
+    return base;
+}
 
 /**
  * Create the child-process manager for the Control Plane and managed PocketBase instances.
@@ -249,7 +278,7 @@ function createProcessManager(config, versionManager) {
     }
 
     async function startInstance(opts) {
-        const { slug, port, versionMode = "latest", pinnedVersion = "" } = opts;
+        const { slug, port, versionMode = "latest", pinnedVersion = "", envVars = {} } = opts;
         const instanceDir = ensureInstanceDirectories(slug);
 
         const existing = runtimes.get(slug);
@@ -275,6 +304,7 @@ function createProcessManager(config, versionManager) {
             versionMode,
             pinnedVersion,
             resolvedVersion: version,
+            envVars: envVars && typeof envVars === "object" ? { ...envVars } : {},
             status: "starting",
             startedAt: new Date().toISOString(),
             lastError: "",
@@ -286,6 +316,7 @@ function createProcessManager(config, versionManager) {
         appendLog(slug, "system", `Starting PocketBase v${version} on ${bindHost}:${port}...`);
         const proc = spawn(binPath, args, {
             cwd: instanceDir,
+            env: buildInstanceSpawnEnv(runtime.envVars),
             stdio: ["ignore", "pipe", "pipe"],
         });
         runtime.proc = proc;
@@ -331,6 +362,7 @@ function createProcessManager(config, versionManager) {
             versionMode = "latest",
             pinnedVersion = "",
             startNow = true,
+            envVars = {},
             superuserEmail = "",
             superuserPassword = "",
         } = opts;
@@ -344,7 +376,13 @@ function createProcessManager(config, versionManager) {
         }
 
         if (startNow) {
-            return startInstance({ slug, port, versionMode, pinnedVersion: versionMode === "pinned" ? version : "" });
+            return startInstance({
+                slug,
+                port,
+                versionMode,
+                pinnedVersion: versionMode === "pinned" ? version : "",
+                envVars,
+            });
         }
 
         const snapshot = {
@@ -353,6 +391,7 @@ function createProcessManager(config, versionManager) {
             versionMode,
             pinnedVersion,
             resolvedVersion: version,
+            envVars: envVars && typeof envVars === "object" ? { ...envVars } : {},
             status: "stopped",
             startedAt: null,
             lastError: "",
@@ -401,6 +440,7 @@ function createProcessManager(config, versionManager) {
         const previousRuntime = runtimes.get(slug);
         const wasRunning = previousRuntime?.status === "running";
         const previousVersion = previousRuntime?.resolvedVersion || inst.resolvedVersion || "";
+        const envVars = inst.envVars || previousRuntime?.envVars || {};
 
         await versionManager.downloadAndVerify(targetVersion);
         if (wasRunning) {
@@ -432,6 +472,7 @@ function createProcessManager(config, versionManager) {
                 port: inst.port,
                 versionMode: "pinned",
                 pinnedVersion: targetVersion,
+                envVars,
             });
             return { slug, upgraded: true, status: snap.status, resolvedVersion: targetVersion };
         } catch (err) {
@@ -442,6 +483,7 @@ function createProcessManager(config, versionManager) {
                     port: inst.port,
                     versionMode: "pinned",
                     pinnedVersion: previousVersion,
+                    envVars,
                 }).catch(() => {});
             }
             return {

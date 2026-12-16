@@ -85,6 +85,7 @@ function createInstanceRecord(input) {
     record.set("pinnedVersion", input.pinnedVersion || "");
     record.set("resolvedVersion", input.resolvedVersion || "");
     record.set("autostart", input.autostart !== false);
+    record.set("envVars", input.envVars || {});
     record.set("status", input.status || "stopped");
     record.set("lastError", "");
     $app.save(record);
@@ -104,6 +105,7 @@ function updateInstanceRecord(record, patch = {}) {
         "pinnedVersion",
         "resolvedVersion",
         "autostart",
+        "envVars",
         "status",
         "lastError",
         "lastStartedAt",

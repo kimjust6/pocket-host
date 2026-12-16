@@ -6,6 +6,8 @@ const {
     validateSlug,
     validateSemver,
     validateVersionSelection,
+    validateEnvVars,
+    parseEnvVarsField,
     allocateNextPort,
     mergeRuntimeState,
 } = require("../pb_hooks/pages/utils/instances.js");
@@ -69,6 +71,16 @@ describe("instance validation & allocation helpers", () => {
         assert.equal(merged.pid, 1234);
         assert.equal(merged.resolvedVersion, "0.39.10");
         assert.equal(merged.accessUrl, "https://notes.pb.example.com");
+    });
+
+    it("validates and normalizes per-instance environment variables", () => {
+        assert.deepEqual(validateEnvVars({ API_KEY: "secret", PORT_HINT: 3000 }), {
+            valid: true,
+            envVars: { API_KEY: "secret", PORT_HINT: "3000" },
+        });
+        assert.equal(validateEnvVars({ "123_BAD": "x" }).valid, false);
+        assert.equal(validateEnvVars({ SUPERVISOR_TOKEN: "leak" }).valid, false);
+        assert.deepEqual(parseEnvVarsField('{"FOO":"bar","SUPERVISOR_TOKEN":"nope"}'), { FOO: "bar" });
     });
 });
 

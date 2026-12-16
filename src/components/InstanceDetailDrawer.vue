@@ -11,11 +11,15 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'update', 'backup', 'delete']);
 
+const ENV_KEY_REGEX = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 const logs = ref([]);
 const logError = ref('');
 const versionMode = ref('latest');
 const pinnedVersion = ref('');
 const autostart = ref(true);
+const envRows = ref([]);
+const envError = ref('');
 const deleteConfirmSlug = ref('');
 const deleteFiles = ref(true);
 const backupMessage = ref('');
@@ -28,12 +32,21 @@ function disconnectStream() {
     }
 }
 
+function toEnvRows(envObj) {
+    if (!envObj || typeof envObj !== 'object') return [];
+    return Object.entries(envObj).map(([key, value]) => ({
+        key,
+        value: value == null ? '' : String(value),
+    }));
+}
+
 watch(
     () => props.instance,
     (inst) => {
         disconnectStream();
         logs.value = [];
         logError.value = '';
+        envError.value = '';
         deleteConfirmSlug.value = '';
         backupMessage.value = '';
         if (!inst) return;
@@ -41,6 +54,7 @@ watch(
         versionMode.value = inst.versionMode || 'latest';
         pinnedVersion.value = inst.pinnedVersion || inst.resolvedVersion || props.latestVersion || '';
         autostart.value = Boolean(inst.autostart);
+        envRows.value = toEnvRows(inst.envVars);
 
         closeStream = hostApi.openLogStream(
             inst.slug,
@@ -61,12 +75,35 @@ onBeforeUnmount(() => {
 
 const canDelete = computed(() => props.instance && deleteConfirmSlug.value.trim() === props.instance.slug);
 
+function addEnvRow() {
+    envRows.value = [...envRows.value, { key: '', value: '' }];
+}
+
+function removeEnvRow(idx) {
+    envRows.value = envRows.value.filter((_, i) => i !== idx);
+}
+
 function handleSaveSettings() {
     if (!props.instance) return;
+    envError.value = '';
+    const envVars = {};
+
+    for (const row of envRows.value) {
+        const key = String(row.key || '').trim();
+        const val = row.value == null ? '' : String(row.value);
+        if (!key && !val) continue;
+        if (!ENV_KEY_REGEX.test(key)) {
+            envError.value = `Invalid environment variable name "${key || '(empty)'}".`;
+            return;
+        }
+        envVars[key] = val;
+    }
+
     emit('update', props.instance.slug, {
         versionMode: versionMode.value,
         pinnedVersion: versionMode.value === 'pinned' ? pinnedVersion.value : '',
         autostart: autostart.value,
+        envVars,
     });
 }
 
@@ -98,10 +135,10 @@ function handleDelete() {
             </header>
 
             <div class="flex-1 overflow-y-auto p-6 space-y-6">
-                <!-- Version & Boot Settings -->
+                <!-- Version, Environment Variables & Boot Settings -->
                 <section class="card bg-base-100 border border-base-content/10">
-                    <div class="card-body p-4 space-y-3">
-                        <h3 class="font-semibold text-sm">Version &amp; Lifecycle</h3>
+                    <div class="card-body p-4 space-y-4">
+                        <h3 class="font-semibold text-sm">Settings &amp; Lifecycle</h3>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div class="form-control">
                                 <label class="label py-1"><span class="label-text text-xs">Version Mode</span></label>
@@ -120,7 +157,55 @@ function handleDelete() {
                             </div>
                         </div>
 
-                        <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <!-- Environment Variables -->
+                        <div class="pt-2 border-t border-base-content/10 space-y-2">
+                            <div class="flex items-center justify-between gap-2">
+                                <div>
+                                    <h4 class="text-xs font-semibold uppercase tracking-wider opacity-80">Environment Variables</h4>
+                                    <p class="text-[11px] opacity-60">
+                                        Passed to this PocketBase process (restarts automatically if running).
+                                    </p>
+                                </div>
+                                <button type="button" class="btn btn-ghost btn-xs" @click="addEnvRow">
+                                    + Add Variable
+                                </button>
+                            </div>
+
+                            <div v-if="envRows.length === 0" class="text-xs opacity-60 py-1">
+                                No custom environment variables configured.
+                            </div>
+
+                            <div v-else class="space-y-2">
+                                <div v-for="(row, idx) in envRows" :key="idx" class="flex items-center gap-2">
+                                    <input
+                                        v-model="row.key"
+                                        type="text"
+                                        placeholder="KEY_NAME"
+                                        aria-label="Environment variable name"
+                                        class="input input-bordered input-xs font-mono w-40 sm:w-48 bg-base-200"
+                                    />
+                                    <input
+                                        v-model="row.value"
+                                        type="text"
+                                        placeholder="value"
+                                        aria-label="Environment variable value"
+                                        class="input input-bordered input-xs font-mono flex-1 bg-base-200"
+                                    />
+                                    <button
+                                        type="button"
+                                        class="btn btn-ghost btn-xs text-error"
+                                        aria-label="Remove environment variable"
+                                        @click="removeEnvRow(idx)"
+                                    >
+                                        ✕
+                                    </button>
+                                </div>
+                            </div>
+
+                            <p v-if="envError" class="text-xs text-error">{{ envError }}</p>
+                        </div>
+
+                        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-base-content/10">
                             <label class="label cursor-pointer gap-2 p-0">
                                 <input v-model="autostart" type="checkbox" class="checkbox checkbox-primary checkbox-sm" />
                                 <span class="label-text text-sm">Auto-start on boot</span>
