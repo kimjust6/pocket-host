@@ -35,6 +35,11 @@ services:
       GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
       # Hours between background checks for "latest" instances (0 disables periodic auto-upgrade)
       AUTO_UPDATE_INTERVAL_HOURS: "${AUTO_UPDATE_INTERVAL_HOURS:-6}"
+      # Optional Nginx Proxy Manager (NPM) API integration (also configurable in UI under /proxies)
+      NPM_URL: "${NPM_URL:-}"
+      NPM_IDENTITY: "${NPM_IDENTITY:-}"
+      NPM_SECRET: "${NPM_SECRET:-}"
+      NPM_FORWARD_HOST: "${NPM_FORWARD_HOST:-}"
     volumes:
       # Replace with a host path (e.g. /srv/pocket-host:/data) to browse instance subfolders directly
       - pocket_host_data:/data

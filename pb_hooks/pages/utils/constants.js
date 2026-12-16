@@ -4,6 +4,7 @@ const SITE_DESCRIPTION = "Self-hosted multi-instance PocketBase manager for Dock
 const POCKET_COLLECTION_INSTANCES = "instances";
 const POCKET_COLLECTION_PB_VERSIONS = "pb_versions";
 const POCKET_COLLECTION_AUDIT_LOGS = "audit_logs";
+const POCKET_COLLECTION_NPM_SETTINGS = "npm_settings";
 
 const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 
@@ -31,6 +32,7 @@ const DEFAULT_INSTANCE_PORT_END = 18999;
 
 const SITE_NAVIGATION = [
     { title: "Instances", url: "/" },
+    { title: "Proxies", url: "/proxies" },
     { title: "Versions", url: "/versions" },
     { title: "Audit Log", url: "/audit" },
 ];
@@ -41,6 +43,7 @@ module.exports = {
     POCKET_COLLECTION_INSTANCES,
     POCKET_COLLECTION_PB_VERSIONS,
     POCKET_COLLECTION_AUDIT_LOGS,
+    POCKET_COLLECTION_NPM_SETTINGS,
     SLUG_REGEX,
     RESERVED_SLUGS,
     VERSION_MODES,

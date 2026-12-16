@@ -2,7 +2,7 @@ require("pocketpages");
 
 // Route SPA paths to the PocketPages root shell and unknown paths to /pagenotfound
 routerUse((e) => {
-    const SPA_PREFIXES = ["versions", "audit", "login", "setup", "instances"];
+    const SPA_PREFIXES = ["versions", "proxies", "audit", "login", "setup", "instances"];
     let rewriteTarget = null;
     try {
         const method = (e.request?.method || "").toUpperCase();

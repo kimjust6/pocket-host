@@ -149,6 +149,41 @@ export const hostApi = {
     listAuditLogs(limit = 50) {
         return apiRequest(`/api/host/audit?limit=${encodeURIComponent(limit)}`);
     },
+    getNpmConfig() {
+        return apiRequest('/api/host/npm/config');
+    },
+    saveNpmConfig(payload) {
+        return apiRequest('/api/host/npm/config', {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+        });
+    },
+    testNpmConnection(payload = {}) {
+        return apiRequest('/api/host/npm/test', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+        });
+    },
+    listNpmProxyHosts() {
+        return apiRequest('/api/host/npm/proxy-hosts');
+    },
+    createNpmProxyHost(payload) {
+        return apiRequest('/api/host/npm/proxy-hosts', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+        });
+    },
+    updateNpmProxyHost(id, payload) {
+        return apiRequest(`/api/host/npm/proxy-hosts/${Number(id)}`, {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+        });
+    },
+    deleteNpmProxyHost(id) {
+        return apiRequest(`/api/host/npm/proxy-hosts/${Number(id)}`, {
+            method: 'DELETE',
+        });
+    },
     openLogStream(slug, onEntry, onError) {
         const { token } = loadStoredAuth();
         const url = `/api/host/instances/${encodeURIComponent(slug)}/logs?token=${encodeURIComponent(token)}`;

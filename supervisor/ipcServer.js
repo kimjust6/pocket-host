@@ -1,5 +1,8 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
+const { createNpmClient } = require("./npmClient.js");
+
+const npmClient = createNpmClient();
 
 function constantTimeTokenMatch(provided, expected) {
     const a = Buffer.from(String(provided || ""), "utf8");
@@ -153,6 +156,42 @@ function startIpcServer(config, processManager, versionManager) {
             if (method === "DELETE" && verMatch) {
                 const version = decodeURIComponent(verMatch[1]);
                 const result = versionManager.deleteCachedVersion(version);
+                return sendJson(res, 200, result);
+            }
+
+            if (method === "POST" && pathname === "/internal/npm/test") {
+                const body = await readJson(req);
+                const result = await npmClient.testConnection(body.npmConfig || {});
+                return sendJson(res, 200, result);
+            }
+
+            if (method === "POST" && pathname === "/internal/npm/proxy-hosts/list") {
+                const body = await readJson(req);
+                const result = await npmClient.listProxyHosts(body.npmConfig || {});
+                return sendJson(res, 200, result);
+            }
+
+            if (method === "POST" && pathname === "/internal/npm/proxy-hosts") {
+                const body = await readJson(req);
+                const result = await npmClient.createProxyHost(body.npmConfig || {}, body.proxyHost || {});
+                return sendJson(res, 201, result);
+            }
+
+            const npmUpdateMatch = pathname.match(/^\/internal\/npm\/proxy-hosts\/(\d+)$/);
+            if (method === "PUT" && npmUpdateMatch) {
+                const body = await readJson(req);
+                const result = await npmClient.updateProxyHost(
+                    body.npmConfig || {},
+                    Number(npmUpdateMatch[1]),
+                    body.proxyHost || {}
+                );
+                return sendJson(res, 200, result);
+            }
+
+            const npmDeleteMatch = pathname.match(/^\/internal\/npm\/proxy-hosts\/(\d+)\/delete$/);
+            if (method === "POST" && npmDeleteMatch) {
+                const body = await readJson(req);
+                const result = await npmClient.deleteProxyHost(body.npmConfig || {}, Number(npmDeleteMatch[1]));
                 return sendJson(res, 200, result);
             }
 

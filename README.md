@@ -15,6 +15,7 @@ A self-hosted, Dockerized **multi-instance PocketBase manager** built for **Port
 - **Initial Superuser Provisioning:** Optionally create an initial superuser (`superuserEmail` / `superuserPassword`) when spinning up a new instance (supports PocketBase `>=0.23` `superuser upsert` with automatic fallback for older releases).
 - **Live Console Log Streaming (SSE):** View real-time `stdout`, `stderr`, and system lifecycle events per instance in the detail drawer (last 500 lines buffered in memory and streamed via Server-Sent Events).
 - **Snapshot Backups:** Create on-demand compressed `.tar.gz` backups of any instance's `pb_data/` into `<DATA_DIR>/instances/<slug>/backups/`.
+- **Nginx Proxy Manager Integration:** Connect PocketHost to your Nginx Proxy Manager instance (`/proxies`) to create, edit, link, and delete reverse proxy hosts with SSL certificates and WebSocket support.
 - **Built-in SFTP Server & Production Push CLI:** Upload existing PocketPages projects directly into `/<slug>/` over SFTP (port `2222`), with [scripts/push.js](scripts/push.js) (`npm run push`) to build production assets, bundle production-only `node_modules`, and restart the target instance.
 - **Safe Deletion:** Deleting an instance requires typing its slug to confirm and lets you choose whether to keep or remove its `/data/instances/<slug>` directory on disk.
 
@@ -89,6 +90,8 @@ See [.env.example](.env.example) and [docker-compose.yml](docker-compose.yml):
 | `ADMIN_PASSWORD` | `""` | Optional initial control-plane superuser password (10+ chars) |
 | `GITHUB_TOKEN` | `""` | Optional GitHub PAT to avoid unauthenticated release API rate limits |
 | `AUTO_UPDATE_INTERVAL_HOURS` | `6` | Interval for background `"latest"` instance upgrade checks (`0` disables) |
+| `NPM_URL` / `NPM_IDENTITY` / `NPM_SECRET` | `""` | Optional Nginx Proxy Manager URL and admin credentials (also configurable in `/proxies` UI) |
+| `NPM_FORWARD_HOST` | `""` | Default forward host/IP prefilled when creating NPM proxy hosts |
 
 ---
 

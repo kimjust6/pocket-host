@@ -584,3 +584,216 @@ routerAdd("GET", "/api/host/audit", (e) => {
     } catch (_) {}
     return e.json(200, { items: listAuditLogs(limit) });
 });
+
+// Nginx Proxy Manager (NPM) integration endpoints
+routerAdd("GET", "/api/host/npm/config", (e) => {
+    const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { getNpmSettings } = require(`${__hooks}/pages/utils/pocket.js`);
+    const cfg = getNpmSettings();
+    return e.json(200, {
+        url: cfg.url,
+        identity: cfg.identity,
+        hasSecret: Boolean(cfg.secret),
+        forwardHost: cfg.forwardHost,
+        configured: Boolean(cfg.url && cfg.identity && cfg.secret),
+    });
+});
+
+routerAdd("PUT", "/api/host/npm/config", (e) => {
+    const { isSuperuserRequest, readJsonBody, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { saveNpmSettings, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const body = readJsonBody(e);
+    const url = String(body.url || "").trim();
+    if (url && !/^https?:\/\/.+/i.test(url)) {
+        return e.json(400, { error: "NPM URL must start with http:// or https://." });
+    }
+
+    const saved = saveNpmSettings(body);
+    recordAuditLog("npm.config", "", `Updated NPM settings (${saved.url || "cleared"})`, getActorEmail(e));
+    return e.json(200, {
+        url: saved.url,
+        identity: saved.identity,
+        hasSecret: Boolean(saved.secret),
+        forwardHost: saved.forwardHost,
+        configured: Boolean(saved.url && saved.identity && saved.secret),
+    });
+});
+
+routerAdd("POST", "/api/host/npm/test", (e) => {
+    const { isSuperuserRequest, readJsonBody } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { getNpmSettings } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const saved = getNpmSettings();
+    const body = readJsonBody(e);
+
+    const cfg = {
+        url: String(body.url || saved.url || "").trim().replace(/\/+$/, ""),
+        identity: String(body.identity || saved.identity || "").trim(),
+        secret: typeof body.secret === "string" && body.secret.length > 0 ? body.secret : saved.secret,
+    };
+    if (!cfg.url || !cfg.identity || !cfg.secret) {
+        return e.json(400, { error: "NPM URL, identity, and password/secret are required." });
+    }
+
+    const supRes = callSupervisor("POST", "/internal/npm/test", { npmConfig: cfg }, 20);
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to connect to Nginx Proxy Manager." });
+    }
+    return e.json(200, supRes.data);
+});
+
+routerAdd("GET", "/api/host/npm/proxy-hosts", (e) => {
+    const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { getNpmSettings } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const cfg = getNpmSettings();
+    if (!cfg.url || !cfg.identity || !cfg.secret) {
+        return e.json(400, { error: "Nginx Proxy Manager is not configured yet." });
+    }
+
+    const supRes = callSupervisor("POST", "/internal/npm/proxy-hosts/list", { npmConfig: cfg }, 20);
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to list NPM proxy hosts." });
+    }
+    return e.json(200, supRes.data);
+});
+
+routerAdd("POST", "/api/host/npm/proxy-hosts", (e) => {
+    const { isSuperuserRequest, readJsonBody, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { getNpmSettings, findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const cfg = getNpmSettings();
+    if (!cfg.url || !cfg.identity || !cfg.secret) {
+        return e.json(400, { error: "Nginx Proxy Manager is not configured yet." });
+    }
+
+    const body = readJsonBody(e);
+    const supRes = callSupervisor(
+        "POST",
+        "/internal/npm/proxy-hosts",
+        { npmConfig: cfg, proxyHost: body.proxyHost || body },
+        20
+    );
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to create NPM proxy host." });
+    }
+
+    const created = supRes.data?.proxyHost || supRes.data;
+    const slug = String(body.instanceSlug || "").trim();
+    if (slug && created?.id) {
+        const rec = findInstanceBySlug(slug);
+        if (rec) {
+            updateInstanceRecord(rec, {
+                npmProxyHostId: Number(created.id),
+                npmDomain: Array.isArray(created.domain_names) ? created.domain_names[0] || "" : "",
+            });
+        }
+    }
+
+    recordAuditLog(
+        "npm.proxy.create",
+        slug,
+        `Created NPM proxy host #${created?.id || "?"} (${(created?.domain_names || []).join(", ")})`,
+        getActorEmail(e)
+    );
+    return e.json(201, { proxyHost: created });
+});
+
+routerAdd("PUT", "/api/host/npm/proxy-hosts/{id}", (e) => {
+    const { isSuperuserRequest, readJsonBody, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { getNpmSettings, findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const cfg = getNpmSettings();
+    if (!cfg.url || !cfg.identity || !cfg.secret) {
+        return e.json(400, { error: "Nginx Proxy Manager is not configured yet." });
+    }
+
+    const id = Number(e.request.pathValue("id"));
+    if (!Number.isInteger(id) || id <= 0) {
+        return e.json(400, { error: "Invalid proxy host ID." });
+    }
+
+    const body = readJsonBody(e);
+    const supRes = callSupervisor(
+        "PUT",
+        `/internal/npm/proxy-hosts/${id}`,
+        { npmConfig: cfg, proxyHost: body.proxyHost || body },
+        20
+    );
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to update NPM proxy host." });
+    }
+
+    const updated = supRes.data?.proxyHost || supRes.data;
+    const slug = String(body.instanceSlug || "").trim();
+    if (slug && updated?.id) {
+        const rec = findInstanceBySlug(slug);
+        if (rec) {
+            updateInstanceRecord(rec, {
+                npmProxyHostId: Number(updated.id),
+                npmDomain: Array.isArray(updated.domain_names) ? updated.domain_names[0] || "" : "",
+            });
+        }
+    }
+
+    recordAuditLog(
+        "npm.proxy.update",
+        slug,
+        `Updated NPM proxy host #${id} (${(updated?.domain_names || []).join(", ")})`,
+        getActorEmail(e)
+    );
+    return e.json(200, { proxyHost: updated });
+});
+
+routerAdd("DELETE", "/api/host/npm/proxy-hosts/{id}", (e) => {
+    const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { getNpmSettings, listInstanceRecords, findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const cfg = getNpmSettings();
+    if (!cfg.url || !cfg.identity || !cfg.secret) {
+        return e.json(400, { error: "Nginx Proxy Manager is not configured yet." });
+    }
+
+    const id = Number(e.request.pathValue("id"));
+    if (!Number.isInteger(id) || id <= 0) {
+        return e.json(400, { error: "Invalid proxy host ID." });
+    }
+
+    const supRes = callSupervisor("POST", `/internal/npm/proxy-hosts/${id}/delete`, { npmConfig: cfg }, 20);
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to delete NPM proxy host." });
+    }
+
+    for (const inst of listInstanceRecords()) {
+        if (inst.npmProxyHostId === id) {
+            const rec = findInstanceBySlug(inst.slug);
+            if (rec) {
+                updateInstanceRecord(rec, { npmProxyHostId: 0, npmDomain: "" });
+            }
+        }
+    }
+
+    recordAuditLog("npm.proxy.delete", "", `Deleted NPM proxy host #${id}`, getActorEmail(e));
+    return e.json(200, { ok: true, id });
+});

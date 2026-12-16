@@ -212,6 +212,8 @@ function serializeInstanceRecord(record) {
         resolvedVersion: String(get("resolvedVersion", "")),
         autostart: Boolean(get("autostart", true)),
         envVars: parseEnvVarsField(get("envVars", {})),
+        npmProxyHostId: Number(get("npmProxyHostId", 0)) || 0,
+        npmDomain: String(get("npmDomain", "")),
         status: String(get("status", "stopped")),
         lastError: String(get("lastError", "")),
         lastStartedAt: String(get("lastStartedAt", "")),

@@ -1,6 +1,7 @@
 const {
     POCKET_COLLECTION_INSTANCES,
     POCKET_COLLECTION_AUDIT_LOGS,
+    POCKET_COLLECTION_NPM_SETTINGS,
     DEFAULT_INSTANCE_PORT_START,
     DEFAULT_INSTANCE_PORT_END,
 } = require("./constants.js");
@@ -106,6 +107,8 @@ function updateInstanceRecord(record, patch = {}) {
         "resolvedVersion",
         "autostart",
         "envVars",
+        "npmProxyHostId",
+        "npmDomain",
         "status",
         "lastError",
         "lastStartedAt",
@@ -171,6 +174,57 @@ function listAuditLogs(limit = 50) {
     }));
 }
 
+/**
+ * Read Nginx Proxy Manager connection settings (DB record first, falling back to env vars).
+ * @returns {{ url: string, identity: string, secret: string, forwardHost: string }}
+ */
+function getNpmSettings() {
+    let dbRec = null;
+    if (typeof $app !== "undefined") {
+        try {
+            const list = $app.findRecordsByFilter(POCKET_COLLECTION_NPM_SETTINGS, "", "-created", 1, 0) || [];
+            dbRec = list[0] || null;
+        } catch (_) {}
+    }
+
+    const url = (dbRec?.getString("url") || readEnv("NPM_URL")).trim().replace(/\/+$/, "");
+    const identity = (dbRec?.getString("identity") || readEnv("NPM_IDENTITY")).trim();
+    const secret = dbRec?.getString("secret") || readEnv("NPM_SECRET");
+    const forwardHost = (dbRec?.getString("forwardHost") || readEnv("NPM_FORWARD_HOST") || readEnv("PUBLIC_HOST")).trim();
+
+    return { url, identity, secret, forwardHost };
+}
+
+/**
+ * Save Nginx Proxy Manager connection settings into `npm_settings`.
+ * Preserves existing secret if `input.secret` is omitted/blank.
+ * @param {Object} input
+ * @returns {{ url: string, identity: string, secret: string, forwardHost: string }}
+ */
+function saveNpmSettings(input = {}) {
+    const collection = $app.findCollectionByNameOrId(POCKET_COLLECTION_NPM_SETTINGS);
+    const existingList = $app.findRecordsByFilter(POCKET_COLLECTION_NPM_SETTINGS, "", "-created", 1, 0) || [];
+    const record = existingList[0] || new Record(collection);
+
+    const url = String(input.url || "").trim().replace(/\/+$/, "");
+    const identity = String(input.identity || "").trim();
+    const forwardHost = String(input.forwardHost || "").trim();
+    const nextSecret = typeof input.secret === "string" && input.secret.length > 0 ? input.secret : record.getString("secret");
+
+    record.set("url", url);
+    record.set("identity", identity);
+    record.set("secret", nextSecret || "");
+    record.set("forwardHost", forwardHost);
+    $app.save(record);
+
+    return {
+        url,
+        identity,
+        secret: nextSecret || "",
+        forwardHost,
+    };
+}
+
 module.exports = {
     hasAnySuperuser,
     createInitialSuperuser,
@@ -182,4 +236,6 @@ module.exports = {
     deleteInstanceRecord,
     recordAuditLog,
     listAuditLogs,
+    getNpmSettings,
+    saveNpmSettings,
 };
