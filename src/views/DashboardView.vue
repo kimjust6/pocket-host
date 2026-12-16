@@ -6,7 +6,7 @@ import { useHostStore } from '../stores/host';
 import CreateInstanceModal from '../components/CreateInstanceModal.vue';
 import InstanceDetailDrawer from '../components/InstanceDetailDrawer.vue';
 
-const VALID_DRAWER_TABS = new Set(['settings', 'logs', 'danger']);
+const VALID_DRAWER_TABS = new Set(['settings', 'domains', 'logs', 'danger']);
 
 const route = useRoute();
 const router = useRouter();
@@ -340,6 +340,7 @@ async function handleUpgradeAll() {
             @update="handleUpdate"
             @backup="handleBackup"
             @delete="handleDelete"
+            @domains-updated="hostStore.fetchInstances()"
         />
     </section>
 </template>

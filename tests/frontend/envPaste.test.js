@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises, mount } from '@vue/test-utils';
 import InstanceDetailDrawer from '../../src/components/InstanceDetailDrawer.vue';
 import { mergeEnvRows, parseEnvText } from '../../src/utils/envParser';
@@ -65,6 +66,7 @@ EMPTY_KEY=
 
 describe('InstanceDetailDrawer .env paste support', () => {
     beforeEach(() => {
+        setActivePinia(createPinia());
         vi.restoreAllMocks();
         vi.spyOn(hostApi, 'openLogStream').mockReturnValue(() => {});
     });
@@ -82,6 +84,9 @@ describe('InstanceDetailDrawer .env paste support', () => {
                 },
                 versions: [],
                 latestVersion: '0.39.6',
+            },
+            global: {
+                stubs: { 'router-link': true },
             },
         });
         await flushPromises();
@@ -127,6 +132,9 @@ describe('InstanceDetailDrawer .env paste support', () => {
                 },
                 versions: [],
                 latestVersion: '0.39.6',
+            },
+            global: {
+                stubs: { 'router-link': true },
             },
         });
         await flushPromises();

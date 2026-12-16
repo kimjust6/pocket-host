@@ -37,6 +37,11 @@ function createNpmClient(deps = {}) {
             throw new Error("Forward port must be an integer between 1 and 65535.");
         }
 
+        const allowWebsocketUpgrade =
+            input.allow_websocket_upgrade !== undefined
+                ? Boolean(input.allow_websocket_upgrade)
+                : input.websockets_support !== false;
+
         return {
             domain_names,
             forward_scheme,
@@ -49,8 +54,7 @@ function createNpmClient(deps = {}) {
             block_exploits: input.block_exploits !== false,
             advanced_config: String(input.advanced_config || ""),
             http2_support: Boolean(input.http2_support),
-            websockets_support: input.websockets_support !== false,
-            allow_websocket_upgrade: input.websockets_support !== false,
+            allow_websocket_upgrade: allowWebsocketUpgrade,
             locations: Array.isArray(input.locations) ? input.locations : [],
             meta: input.meta && typeof input.meta === "object" ? input.meta : { letsencrypt_agree: false, dns_challenge: false },
         };

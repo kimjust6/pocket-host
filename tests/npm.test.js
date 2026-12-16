@@ -16,6 +16,7 @@ describe("Nginx Proxy Manager client", () => {
         assert.deepEqual(normalized.domain_names, ["app.example.com", "api.example.com"]);
         assert.equal(normalized.forward_port, 18000);
         assert.equal(normalized.allow_websocket_upgrade, true);
+        assert.equal("websockets_support" in normalized, false);
 
         assert.throws(() => client.normalizeProxyHostPayload({ domain_names: "", forward_host: "x", forward_port: 80 }));
         assert.throws(() =>
