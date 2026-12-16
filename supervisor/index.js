@@ -15,22 +15,54 @@ async function main() {
     const versionManager = createVersionManager(config);
     const processManager = createProcessManager(config, versionManager);
 
-    const ipcServer = await startIpcServer(config, processManager, versionManager);
-    console.log(`[supervisor] IPC listening on 127.0.0.1:${config.supervisorPort}`);
-
-    await processManager.startControlPlane();
-    console.log(`[supervisor] Control Plane ready on 127.0.0.1:${config.controlPort}`);
-
-    await processManager.reconcileBootInstances();
-
-    const proxyServer = await startProxyServer(config, processManager);
-    console.log(
-        `[supervisor] PocketHost listening on 0.0.0.0:${config.port} (routingMode=${config.routingMode}${
-            config.baseDomain ? `, baseDomain=${config.baseDomain}` : ""
-        })`
-    );
-
+    let ipcServer = null;
+    let proxyServer = null;
     let autoUpdateTimer = null;
+
+    async function cleanupResources() {
+        if (autoUpdateTimer) {
+            clearInterval(autoUpdateTimer);
+            autoUpdateTimer = null;
+        }
+        if (proxyServer) {
+            await new Promise((r) => proxyServer.close(() => r()));
+            proxyServer = null;
+        }
+        if (ipcServer) {
+            await new Promise((r) => ipcServer.close(() => r()));
+            ipcServer = null;
+        }
+        await processManager.shutdownAll();
+    }
+
+    try {
+        ipcServer = await startIpcServer(config, processManager, versionManager);
+        console.log(`[supervisor] IPC listening on 127.0.0.1:${config.supervisorPort}`);
+
+        await processManager.startControlPlane();
+        console.log(`[supervisor] Control Plane ready on 127.0.0.1:${config.controlPort}`);
+
+        await processManager.reconcileBootInstances();
+
+        proxyServer = await startProxyServer(config, processManager);
+        console.log(
+            `[supervisor] PocketHost listening on 0.0.0.0:${config.port} (routingMode=${config.routingMode}${
+                config.baseDomain ? `, baseDomain=${config.baseDomain}` : ""
+            })`
+        );
+    } catch (err) {
+        if (err && err.code === "EADDRINUSE") {
+            console.error(
+                `[supervisor] Port already in use (${err.address || "0.0.0.0"}:${err.port}). ` +
+                    "Stop the conflicting process or override PORT / CONTROL_PORT / SUPERVISOR_PORT."
+            );
+        } else {
+            console.error("[supervisor] Fatal startup error:", err);
+        }
+        await cleanupResources().catch(() => {});
+        process.exit(1);
+    }
+
     if (config.autoUpdateIntervalHours > 0) {
         const intervalMs = config.autoUpdateIntervalHours * 60 * 60 * 1000;
         autoUpdateTimer = setInterval(async () => {
@@ -56,10 +88,7 @@ async function main() {
         if (exiting) return;
         exiting = true;
         console.log(`[supervisor] Received ${signal}; shutting down cleanly...`);
-        if (autoUpdateTimer) clearInterval(autoUpdateTimer);
-        await new Promise((r) => proxyServer.close(() => r()));
-        await new Promise((r) => ipcServer.close(() => r()));
-        await processManager.shutdownAll();
+        await cleanupResources();
         process.exit(0);
     }
 
@@ -67,7 +96,4 @@ async function main() {
     process.on("SIGINT", () => handleShutdown("SIGINT"));
 }
 
-main().catch((err) => {
-    console.error("[supervisor] Fatal startup error:", err);
-    process.exit(1);
-});
+main();

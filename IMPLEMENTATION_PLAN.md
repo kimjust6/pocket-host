@@ -59,10 +59,10 @@ All mutable runtime state MUST live under a single configurable root (`DATA_DIR`
 ## 2. Step-by-Step Implementation Phases
 
 ### Phase 1: Clean Up Legacy Blog Code & Establish Base Config
-- [ ] **Archive or remove blog-specific code** while preserving the PocketPages + Vue 3 + Vite + Tailwind/DaisyUI scaffolding:
+- [x] **Archive or remove blog-specific code** while preserving the PocketPages + Vue 3 + Vite + Tailwind/DaisyUI scaffolding:
   - Remove blog/climbing/Zendesk/Discord modules (`pb_hooks/pages/utils/blog.js`, `climbing` routes, `zendesk.js`, `discord.js`, `collection.js`, blog EJS views under `pb_hooks/pages/(navbarLayout)/`, `pb_migrations/` blog migrations, and `src/views/Blog*.vue`, `src/components/blog/*`, `src/services/blogService.js`).
   - Remove personal `pb_data/` data and `phio` SFTP deploy scripts (`push`, `push2` in `package.json`, `scripts/patch-phio.mjs`) unless intentionally retained for reference.
-- [ ] **Keep and adapt core scaffolding:**
+- [x] **Keep and adapt core scaffolding:**
   - Keep `vite.config.mjs`, `tailwind.config.js` (Nord/Dark DaisyUI themes), `src/main.js`, `src/App.vue`, `src/router/index.js`, `src/stores/theme.js`, `src/services/httpClient.js`, and `pb_hooks/pages/+config.js` / `+middleware.js`.
   - Add `.dockerignore` excluding `.git`, `node_modules`, `.env`, `pb_data`, `tests`, and local artifacts.
   - Update `package.json` (`name: "pocket-host"`, `start` running `node supervisor/index.js`, `dev` running Vite + Supervisor, `check` checking `pb_hooks/` and `supervisor/`).
@@ -73,7 +73,7 @@ All mutable runtime state MUST live under a single configurable root (`DATA_DIR`
 ---
 
 ### Phase 2: Control-Plane Schema & PocketPages API (`pb_migrations/` & `pb_hooks/`)
-- [ ] **Create PocketBase migrations in `pb_migrations/`:**
+- [x] **Create PocketBase migrations in `pb_migrations/`:**
   - `instances` collection:
     - `name` (text, required)
     - `slug` (text, unique, required, pattern `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`)
@@ -87,10 +87,10 @@ All mutable runtime state MUST live under a single configurable root (`DATA_DIR`
   - `pb_versions` collection (optional cache of available/downloaded releases):
     - `version` (text, unique), `isLatest` (bool), `isDownloaded` (bool), `sha256` (text), `publishedAt` (date), `releaseNotesUrl` (url).
   - Lock down collection API rules to authenticated operators (`@request.auth.id != ""`).
-- [ ] **Build PocketPages server helpers in `pb_hooks/pages/utils/`:**
+- [x] **Build PocketPages server helpers in `pb_hooks/pages/utils/`:**
   - `supervisorClient.js`: HTTP client calling `http://127.0.0.1:${SUPERVISOR_PORT}` with `Authorization: Bearer ${SUPERVISOR_TOKEN}`.
   - `instances.js`: Slug validation, reserved-word check, unique port allocation, and view-model formatting.
-- [ ] **Build PocketPages endpoints (`pb_hooks/pages/api/` or `pb_hooks/main.pb.js`):**
+- [x] **Build PocketPages endpoints (`pb_hooks/pages/api/` or `pb_hooks/main.pb.js`):**
   - `GET /api/host/instances` — List instances merged with live runtime status (PID, uptime, memory, running version) from the Supervisor.
   - `POST /api/host/instances` — Validate slug, create subfolder scaffold, persist DB record, optionally create initial superuser, and start if requested.
   - `POST /api/host/instances/:slug/start` | `stop` | `restart` — Lifecycle controls.
@@ -107,12 +107,12 @@ All mutable runtime state MUST live under a single configurable root (`DATA_DIR`
 ### Phase 3: Supervisor Daemon, Version Manager & Reverse Proxy (`supervisor/`)
 Create a Node.js module (e.g., `supervisor/`) using native `node:child_process`, `node:fs`, `node:crypto`, and `node:http` (or lightweight dependencies like `http-proxy` / embedded Caddy):
 
-- [ ] **Version Manager (`supervisor/versions.js`):**
+- [x] **Version Manager (`supervisor/versions.js`):**
   - Detect platform (`linux` + `process.arch === 'arm64' ? 'arm64' : 'amd64'`).
   - Fetch releases from `https://api.github.com/repos/pocketbase/pocketbase/releases` (using `GITHUB_TOKEN` if set, caching responses for e.g. 15 minutes).
   - Download `pocketbase_<ver>_linux_<arch>.zip` + `checksums.txt`, verify SHA-256 hash, extract safely to a temp directory, then atomically rename to `/data/versions/<ver>/pocketbase` with `0755` permissions.
   - Expose `resolveLatestVersion()` (filtering out prereleases/drafts) and `ensureVersionInstalled(version)`.
-- [ ] **Process Supervisor (`supervisor/processManager.js`):**
+- [x] **Process Supervisor (`supervisor/processManager.js`):**
   - Spawn `pocketbase serve` with per-instance subfolder flags:
     - `--dir=/data/instances/<slug>/pb_data`
     - `--hooksDir=/data/instances/<slug>/pb_hooks`
@@ -123,7 +123,7 @@ Create a Node.js module (e.g., `supervisor/`) using native `node:child_process`,
   - Capture stdout/stderr into an in-memory circular buffer (e.g., last 500 lines per instance) and emit live log events for SSE subscribers.
   - Handle process crash detection (exponential backoff or status = `error` with exit code) and graceful `SIGTERM` shutdown of all children.
   - Reconcile/auto-start instances marked `autostart: true` on boot, and optionally run a periodic check for `latest` updates (`AUTO_UPDATE_INTERVAL_HOURS`).
-- [ ] **Reverse Proxy (`supervisor/proxy.js`):**
+- [x] **Reverse Proxy (`supervisor/proxy.js`):**
   - **Primary — Subdomain routing:** When `BASE_DOMAIN` is configured (e.g., `pb.example.com`), route `<slug>.<BASE_DOMAIN>` → `http://127.0.0.1:<instancePort>` and `<BASE_DOMAIN>` (or `host.<BASE_DOMAIN>`) → Control Plane (`http://127.0.0.1:8090`). Subdomain routing ensures PocketBase's `/_/` Admin UI and `/api/realtime` SSE work at `/` without path-rewriting issues.
   - **Fallback — Port-per-instance routing:** When no wildcard DNS is available (LAN / local Portainer), allow binding/exposing a port range (e.g., `18000-18050`) directly to each instance.
   - Support WebSocket upgrades and unbuffered SSE streaming (`X-Accel-Buffering: no`).
@@ -136,10 +136,10 @@ Create a Node.js module (e.g., `supervisor/`) using native `node:child_process`,
 ### Phase 4: Vue.js + PocketPages Manager UI (`src/` & `pb_hooks/pages/`)
 Reuse the existing Vite + Vue 3 + Pinia + Vue Router + Tailwind/DaisyUI pipeline (`vite.config.mjs` → `pb_public/assets`):
 
-- [ ] **PocketPages Shell (`pb_hooks/pages/`):**
+- [x] **PocketPages Shell (`pb_hooks/pages/`):**
   - SSR layout injects theme (`nord` / `dark`), `appConfig` (`baseDomain`, `routingMode`, `authRequired`), and Vite asset tags from `pb_public/assets/manifest.json`.
   - Keep non-blocking SSR shell fast; delegate interactive state management to Vue + Pinia stores.
-- [ ] **Vue Views & Stores (`src/`):**
+- [x] **Vue Views & Stores (`src/`):**
   - **Login View:** Authenticates against PocketBase control-plane auth (`/api/collections/.../auth-with-password`).
   - **Dashboard / Instances View:**
     - Summary stats (total instances, running count, latest PB release available, disk usage).
@@ -158,15 +158,15 @@ Reuse the existing Vite + Vue 3 + Pinia + Vue Router + Tailwind/DaisyUI pipeline
 ---
 
 ### Phase 5: Dockerize & Deploy to Portainer
-- [ ] **Create `Dockerfile` (multi-stage):**
+- [x] **Create `Dockerfile` (multi-stage):**
   - **Stage 1 (Builder):** `node:22-bookworm-slim` → `npm ci` → `npm run build` (compiles Vue SPA into `pb_public/assets/`).
   - **Stage 2 (Runtime):** `node:22-bookworm-slim` (glibc-based so prebuilt PocketBase binaries work reliably across versions; install `ca-certificates`, `unzip`, `tini`).
   - Copy compiled assets, `pb_hooks/`, `pb_migrations/`, `supervisor/`, and `package.json` (`npm ci --omit=dev`).
   - Download or bundle the control-plane `pocketbase` binary at build time (checksum-verified) to `/usr/local/bin/pocketbase-control`.
   - Expose `8080` (and optional instance port range), declare `VOLUME ["/data"]`, add `HEALTHCHECK` against `/healthz`, and use `ENTRYPOINT ["/usr/bin/tini", "--"]` with `CMD ["node", "supervisor/index.js"]`.
-- [ ] **Create `docker-compose.yml` (Portainer Stack template):**
+- [x] **Create `docker-compose.yml` (Portainer Stack template):**
   - Configure service `pocket-host` with `restart: unless-stopped`, volume mount (`pocket_host_data:/data` or host bind mount for direct subfolder inspection), environment variables (`DATA_DIR=/data`, `PORT=8080`, `BASE_DOMAIN`, `GITHUB_TOKEN`, `ROUTING_MODE=subdomain|port`), and port mappings.
-- [ ] **Document Portainer setup in `README.md`:**
+- [x] **Document Portainer setup in `README.md`:**
   - Include steps for deploying via Portainer **Stacks**, configuring wildcard DNS / reverse proxy (Traefik/NPM/Caddy) for subdomain mode or port ranges for LAN mode, and backing up `/data`.
 
 **Acceptance criteria:** `docker build` succeeds, container passes `HEALTHCHECK` in Docker/Portainer, data persists across container recreation, and `SIGTERM` cleanly stops all managed PocketBase instances.
