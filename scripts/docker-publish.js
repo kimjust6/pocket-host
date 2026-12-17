@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { bumpPatchVersion } = require("./bump-patch");
 
 const rootDir = path.resolve(__dirname, "..");
 
@@ -59,7 +60,7 @@ function parseArgs(argv) {
     return opts;
 }
 
-function resolveRepositoryAndTags(opts) {
+function resolveRepositoryAndTags(opts, version) {
     let repo = opts.image || getEnv("DOCKER_IMAGE");
     const explicitTags = [...opts.tags];
 
@@ -75,17 +76,12 @@ function resolveRepositoryAndTags(opts) {
     if (!repo) {
         const username = getEnv("DOCKERHUB_USERNAME") || getEnv("DOCKER_USERNAME");
         const imageName = getEnv("DOCKER_IMAGE_NAME") || pkg.name || "pocket-host";
-        if (!username) {
-            throw new Error(
-                "Missing Docker Hub repository. Set DOCKERHUB_USERNAME (or DOCKER_IMAGE) in .env, or pass <username>/<repo> as an argument."
-            );
-        }
-        repo = `${username}/${imageName}`;
+        repo = username ? `${username}/${imageName}` : "mletemps/pocket-host";
     }
 
     const envTag = getEnv("DOCKER_TAG");
     if (explicitTags.length === 0) {
-        explicitTags.push(envTag || pkg.version || "latest");
+        explicitTags.push(envTag || version || "latest");
     }
 
     const tagSet = new Set(explicitTags);
@@ -121,43 +117,75 @@ function assertDockerIgnoreSafe() {
     }
 }
 
+function assertDockerDaemonReady() {
+    try {
+        execFileSync("docker", ["info"], { cwd: rootDir, stdio: "ignore" });
+    } catch (_) {
+        throw new Error(
+            "Cannot connect to the Docker daemon (unix:///var/run/docker.sock). " +
+                "Ensure Docker is running and your user has permission (e.g. `sudo usermod -aG docker $USER && newgrp docker`)."
+        );
+    }
+}
+
 function main() {
     assertDockerIgnoreSafe();
     const opts = parseArgs(process.argv.slice(2));
-    const { fullRefs } = resolveRepositoryAndTags(opts);
 
     if (!opts.skipCheck) {
         run(npmBin, ["run", "check"], { dryRun: opts.dryRun });
     }
 
-    const username = getEnv("DOCKERHUB_USERNAME") || getEnv("DOCKER_USERNAME");
-    const token = getEnv("DOCKERHUB_TOKEN") || getEnv("DOCKER_PASSWORD");
+    if (!opts.dryRun) {
+        assertDockerDaemonReady();
+    }
 
-    if (username && token) {
-        console.log(`> docker login -u ${username} --password-stdin`);
-        if (!opts.dryRun) {
-            execFileSync("docker", ["login", "-u", username, "--password-stdin"], {
-                cwd: rootDir,
-                input: `${token}\n`,
-                stdio: ["pipe", "inherit", "inherit"],
+    const pkgPath = path.join(rootDir, "package.json");
+    const lockPath = path.join(rootDir, "package-lock.json");
+    const originalPkg = !opts.dryRun ? fs.readFileSync(pkgPath, "utf8") : null;
+    const originalLock = !opts.dryRun && fs.existsSync(lockPath) ? fs.readFileSync(lockPath, "utf8") : null;
+
+    const { previous, next } = bumpPatchVersion(rootDir, { dryRun: opts.dryRun });
+    console.log(`> version bump: ${previous} -> ${next}${opts.dryRun ? " (dry-run)" : ""}`);
+
+    const { fullRefs } = resolveRepositoryAndTags(opts, next);
+
+    try {
+        const username = getEnv("DOCKERHUB_USERNAME") || getEnv("DOCKER_USERNAME");
+        const token = getEnv("DOCKERHUB_TOKEN") || getEnv("DOCKER_PASSWORD");
+
+        if (username && token) {
+            console.log(`> docker login -u ${username} --password-stdin`);
+            if (!opts.dryRun) {
+                execFileSync("docker", ["login", "-u", username, "--password-stdin"], {
+                    cwd: rootDir,
+                    input: `${token}\n`,
+                    stdio: ["pipe", "inherit", "inherit"],
+                });
+            }
+        }
+
+        const tagArgs = fullRefs.flatMap((ref) => ["-t", ref]);
+
+        if (opts.platform) {
+            run("docker", ["buildx", "build", "--platform", opts.platform, ...tagArgs, "--push", "."], {
+                dryRun: opts.dryRun,
             });
+        } else {
+            run("docker", ["build", ...tagArgs, "."], { dryRun: opts.dryRun });
+            for (const ref of fullRefs) {
+                run("docker", ["push", ref], { dryRun: opts.dryRun });
+            }
         }
-    }
 
-    const tagArgs = fullRefs.flatMap((ref) => ["-t", ref]);
-
-    if (opts.platform) {
-        run("docker", ["buildx", "build", "--platform", opts.platform, ...tagArgs, "--push", "."], {
-            dryRun: opts.dryRun,
-        });
-    } else {
-        run("docker", ["build", ...tagArgs, "."], { dryRun: opts.dryRun });
-        for (const ref of fullRefs) {
-            run("docker", ["push", ref], { dryRun: opts.dryRun });
+        console.log(`\nDone! Pushed: ${fullRefs.join(", ")}`);
+    } catch (err) {
+        if (!opts.dryRun) {
+            if (originalPkg !== null) fs.writeFileSync(pkgPath, originalPkg);
+            if (originalLock !== null) fs.writeFileSync(lockPath, originalLock);
         }
+        throw err;
     }
-
-    console.log(`\nDone! Pushed: ${fullRefs.join(", ")}`);
 }
 
 try {

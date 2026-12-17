@@ -1,7 +1,7 @@
 {
   "name": "pocket-host",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.2",
   "license": "SEE LICENSE IN LICENSE",
   "description": "Self-hosted, Dockerized multi-instance PocketBase manager built with PocketPages, Vue 3, and a Node.js supervisor.",
   "bin": {
@@ -11,7 +11,7 @@
     "dev": "concurrently \"VITE_DEV=true vite\" \"VITE_DEV=true node supervisor/index.js\"",
     "start": "node supervisor/index.js",
     "build": "vite build",
-    "docker:push": "node scripts/docker-push.js",
+    "docker:publish": "node scripts/docker-publish.js",
     "push": "node scripts/push.js",
     "publish": "node scripts/publish-cli.js",
     "typegen": "node scripts/typegen.mjs",
@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@tailwindcss/typography": "^0.5.16",
-    "@vitejs/plugin-vue": "^5.2.4",
+    "@vitejs/plugin-vue": "^6.1.1",
     "@vue/test-utils": "^2.6.0",
     "autoprefixer": "^10.7.1",
     "concurrently": "^9.2.1",
@@ -33,8 +33,8 @@
     "prettier-plugin-ejs": "^1.0.3",
     "prettier-plugin-tailwindcss": "^0.6.14",
     "tailwindcss": "^3.4.17",
-    "vite": "^5.4.21",
-    "vitest": "^2.1.9",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
     "vue": "^3.5.47"
   },
   "dependencies": {
@@ -45,6 +45,11 @@
     "ssh2": "^1.17.0",
     "ssh2-sftp-client": "^13.0.1",
     "vue-router": "^4.6.5"
+  },
+  "overrides": {
+    "postcss-selector-parser": "^6.1.5",
+    "glob": "^15.0.5",
+    "minimatch": "^11.0.8"
   },
   "files": [
     "pb_hooks",
