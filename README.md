@@ -29,10 +29,10 @@ A self-hosted, Dockerized **multi-instance PocketBase manager** built for **Port
 
 ### Routing Modes (Portainer & LAN Friendly)
 - **Port Mode (`ROUTING_MODE=port`, default):** Assigns each instance a unique port from `INSTANCE_PORT_START`–`INSTANCE_PORT_END` (e.g. `18000-18020`) bound on `0.0.0.0:<port>`. Works immediately on a LAN or IP address with no DNS setup, and generates direct `/_/` Admin UI links using `PUBLIC_HOST` or the browser hostname.
-- **Subdomain Mode (`ROUTING_MODE=subdomain`):** When `BASE_DOMAIN` is set (e.g. `pb.example.com`), the built-in reverse proxy routes `<slug>.<BASE_DOMAIN>` → `127.0.0.1:<instancePort>` (preserving WebSockets and `/api/realtime` SSE) and routes `<BASE_DOMAIN>` / `host.<BASE_DOMAIN>` → the Control Plane UI.
+- **Subdomain Mode (`ROUTING_MODE=subdomain`):** When `BASE_DOMAIN` is set (e.g. `pb.example.com`), the built-in reverse proxy routes `<slug>.<BASE_DOMAIN>` → `127.0.0.1:<instancePort>` (preserving WebSockets and `/api/realtime` SSE) and routes `<BASE_DOMAIN>` / `host.<BASE_DOMAIN>` → the Control Panel UI.
 
 ### Security, Auth & Auditing
-- **Control-Plane Operator Auth:** Protected by PocketBase `_superusers` authentication (`/login`). On first boot, either pre-seed an admin via `ADMIN_EMAIL` / `ADMIN_PASSWORD` or complete the guarded one-time setup flow in the UI (automatically locked once any superuser exists).
+- **Control-Panel Operator Auth:** Protected by PocketBase `_superusers` authentication (`/login`). On first boot, either pre-seed an admin via `ADMIN_EMAIL` / `ADMIN_PASSWORD` or complete the guarded one-time setup flow in the UI (automatically locked once any superuser exists).
 - **Authenticated Internal IPC:** The Node.js supervisor binds its IPC server strictly to `127.0.0.1:8091` and requires an ephemeral per-boot `SUPERVISOR_TOKEN` bearer secret.
 - **Path-Traversal Protection:** Instance slugs are validated against `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`, reserved slugs (`control`, `api`, `admin`, `versions`, `assets`, `healthz`, etc.) are rejected, and all filesystem paths are verified with `path.resolve(...)` containment checks.
 - **Audit Log:** Records operator and automated supervisor actions (`instance.create`, `instance.start/stop/restart`, `instance.update`, `instance.backup`, `instance.delete`, `instance.auto_upgrade`, `version.download/delete`) in the `audit_logs` collection, viewable in `/audit`.
@@ -43,16 +43,16 @@ A self-hosted, Dockerized **multi-instance PocketBase manager** built for **Port
 ## Architecture & Volume Layout
 
 Inside the container, `tini` launches the **Node.js Supervisor & Reverse Proxy** ([supervisor/index.js](supervisor/index.js)), which manages:
-1. **Control Plane (`127.0.0.1:8090`):** PocketBase + PocketPages ([pb_hooks/](pb_hooks/), [pb_migrations/](pb_migrations/)) serving the compiled Vue 3 SPA ([src/](src/) → `pb_public/assets/`).
+1. **Control Panel (`127.0.0.1:8090`):** PocketBase + PocketPages ([pb_hooks/](pb_hooks/), [pb_migrations/](pb_migrations/)) serving the compiled Vue 3 SPA ([src/](src/) → `pb_public/assets/`).
 2. **Supervisor IPC (`127.0.0.1:8091`):** Internal control API for spawning/stopping child processes, downloading/verifying releases, and creating backups.
-3. **Reverse Proxy & Healthcheck (`0.0.0.0:8080`):** Routes Control Plane / subdomain traffic, streams SSE logs, and exposes `/healthz` for Docker healthchecks.
+3. **Reverse Proxy & Healthcheck (`0.0.0.0:8080`):** Routes Control Panel / subdomain traffic, streams SSE logs, and exposes `/healthz` for Docker healthchecks.
 
 All mutable state lives under a single `DATA_DIR` (default `/data` in Docker):
 
 ```text
 /data/
 ├── control/
-│   └── pb_data/                  # Control-plane SQLite DB (instances, audit_logs, _superusers)
+│   └── pb_data/                  # Control-panel SQLite DB (instances, audit_logs, _superusers)
 ├── versions/
 │   └── <semver>/
 │       └── pocketbase            # Checksum-verified PocketBase binaries (chmod 0755)
@@ -74,20 +74,20 @@ See [.env.example](.env.example) and [docker-compose.yml](docker-compose.yml):
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `DATA_DIR` | `/data` (`./data` locally) | Root directory for control DB, cached versions, and instance folders |
-| `PORT` | `8080` | External port for the Control Plane UI, `/healthz`, and subdomain proxy |
-| `CONTROL_PORT` | `8090` | Internal loopback port for Control-Plane PocketBase |
+| `PORT` | `8080` | External port for the Control Panel UI, `/healthz`, and subdomain proxy |
+| `CONTROL_PORT` | `8090` | Internal loopback port for Control-Panel PocketBase |
 | `SUPERVISOR_PORT` | `8091` | Internal loopback port for Supervisor IPC |
 | `SFTP_ENABLED` | `true` | Enable or disable the embedded SFTP server (`false` to disable) |
 | `SFTP_PORT` | `2222` | Port for the embedded SFTP server (jailed to `DATA_DIR/instances/`) |
-| `SFTP_USER` / `SFTP_PASS` | `""` | Optional dedicated SFTP credentials (otherwise authenticates against control-plane `_superusers`) |
+| `SFTP_USER` / `SFTP_PASS` | `""` | Optional dedicated SFTP credentials (otherwise authenticates against control-panel `_superusers`) |
 | `SFTP_ALLOW_PB_DATA` | `false` | Set `true` to allow SFTP writes/deletes inside `pb_data/` (blocked by default for SQLite safety) |
 | `INSTANCE_PORT_START` | `18000` | First port allocated to managed PocketBase instances |
 | `INSTANCE_PORT_END` | `18999` (`18020` in compose) | Last port allocated to managed PocketBase instances |
 | `ROUTING_MODE` | `port` (`subdomain` if `BASE_DOMAIN` set) | `port` for `host:port` access, or `subdomain` for `<slug>.<BASE_DOMAIN>` |
 | `BASE_DOMAIN` | `""` | Base domain for subdomain routing (e.g. `pb.example.com`) |
 | `PUBLIC_HOST` | `""` | Optional host/IP override used when generating `port`-mode `/_/` links |
-| `ADMIN_EMAIL` | `""` | Optional initial control-plane superuser email on boot |
-| `ADMIN_PASSWORD` | `""` | Optional initial control-plane superuser password (10+ chars) |
+| `ADMIN_EMAIL` | `""` | Optional initial control-panel superuser email on boot |
+| `ADMIN_PASSWORD` | `""` | Optional initial control-panel superuser password (10+ chars) |
 | `GITHUB_TOKEN` | `""` | Optional GitHub PAT to avoid unauthenticated release API rate limits |
 | `AUTO_UPDATE_INTERVAL_HOURS` | `6` | Interval for background `"latest"` instance upgrade checks (`0` disables) |
 | `NPM_URL` / `NPM_IDENTITY` / `NPM_SECRET` | `""` | Optional Nginx Proxy Manager URL and admin credentials (also configurable in `/proxies` UI) |
@@ -140,7 +140,7 @@ npm test        # Run Node unit tests (tests/*.test.js) and Vitest store tests
 
 PocketHost runs an embedded SFTP server on `SFTP_PORT` (default `2222`) jailed to `/data/instances/`. Each instance `<slug>` appears at `/<slug>/`, and writes inside `pb_data/` are blocked by default so live SQLite databases cannot be corrupted by an upload.
 
-You can connect with any SFTP client using your control-plane superuser email/password (or `SFTP_USER`/`SFTP_PASS`, or SSH public keys in `/data/control/authorized_keys`), or use the included push CLI:
+You can connect with any SFTP client using your control-panel superuser email/password (or `SFTP_USER`/`SFTP_PASS`, or SSH public keys in `/data/control/authorized_keys`), or use the included push CLI:
 
 ```bash
 npm run push -- \

@@ -27,7 +27,7 @@ defineEmits(['toggle-theme', 'logout']);
                 <span class="inline-block h-2.5 w-2.5 rounded-full bg-primary"></span>
                 PocketHost
             </router-link>
-            <span class="badge badge-sm badge-outline opacity-70 hidden sm:inline-flex">Control Plane</span>
+            <span class="badge badge-sm badge-outline opacity-70 hidden sm:inline-flex">Control Panel</span>
         </div>
 
         <div v-if="isAuthenticated" class="hidden flex-none lg:flex items-center gap-6 px-4 text-sm">

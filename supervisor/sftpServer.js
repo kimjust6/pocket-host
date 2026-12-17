@@ -129,7 +129,7 @@ async function verifyControlSuperuser(controlPort, email, password) {
 
 /**
  * Start the embedded SFTP server jailed to `config.instancesDir` (`/<slug>/...`).
- * Authenticates via control-plane `_superusers` credentials, optional `SFTP_USER`/`SFTP_PASS`,
+ * Authenticates via control-panel `_superusers` credentials, optional `SFTP_USER`/`SFTP_PASS`,
  * or `<DATA_DIR>/control/authorized_keys`.
  * @param {Object} config
  * @returns {Promise<ssh2.Server>}

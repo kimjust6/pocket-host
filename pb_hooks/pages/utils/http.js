@@ -62,7 +62,7 @@ function getRequestHeader(e, headerName) {
 }
 
 /**
- * Verify that the incoming request is authenticated as a control-plane superuser.
+ * Verify that the incoming request is authenticated as a control-panel superuser.
  * @param {Object} e
  * @returns {boolean}
  */

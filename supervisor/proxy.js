@@ -157,7 +157,7 @@ function startProxyServer(config, processManager) {
         handleHttpProxy(req, res, target.targetPort);
     });
 
-    // Pipe WebSocket upgrades transparently to control plane or target instance
+    // Pipe WebSocket upgrades transparently to control panel or target instance
     server.on("upgrade", (req, clientSocket, head) => {
         const target = resolveProxyTarget(req.headers.host, config, processManager);
         if (target.unavailable || !target.targetPort) {

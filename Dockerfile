@@ -24,7 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tini \
     && rm -rf /var/lib/apt/lists/*
 
-# Download and SHA-256 verify the control-plane PocketBase binary
+# Download and SHA-256 verify the control-panel PocketBase binary
 RUN set -eux; \
     dpkgArch="$(dpkg --print-architecture)"; \
     case "$dpkgArch" in \

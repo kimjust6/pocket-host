@@ -11,7 +11,7 @@ Future agents should follow these phases sequentially, verifying each phase's ac
 ### Why Two Local Processes Inside One Container
 PocketPages (`pb_hooks/`) executes inside PocketBase's embedded Goja JavaScript VM, where `$os.cmd(...)` runs synchronously and cannot hold open child-process handles, stream non-blocking logs, or proxy SSE/WebSockets. Combining **Vue.js + PocketPages** cleanly therefore uses two cooperating local processes inside a single Docker container:
 
-1. **Control Plane (`127.0.0.1:8090`) — PocketBase + PocketPages + Vue 3 SPA**
+1. **Control Panel (`127.0.0.1:8090`) — PocketBase + PocketPages + Vue 3 SPA**
    - Serves the initial SSR shell via PocketPages (`pb_hooks/pages/`) and the compiled Vue 3 + Pinia + Tailwind/DaisyUI frontend (`src/` → `pb_public/assets/`).
    - Handles operator authentication (PocketBase `_superusers` / `users` auth) and persists instance metadata, version preferences, and audit events in SQLite collections (`instances`, `pb_versions`, `audit_logs`).
    - Exposes authenticated control API routes in `pb_hooks/pages/api/` (or `pb_hooks/main.pb.js`) that validate the operator session before calling the local Supervisor API.
@@ -20,7 +20,7 @@ PocketPages (`pb_hooks/`) executes inside PocketBase's embedded Goja JavaScript 
    - Spawns and monitors each managed PocketBase child process (`pocketbase serve --dir=... --http=127.0.0.1:<port>`).
    - Captures per-instance stdout/stderr into bounded ring buffers and exposes log streaming (SSE) to the UI.
    - Downloads, SHA-256 verifies, and caches PocketBase binaries.
-   - Reverse-proxies requests to either the Control Plane UI or the target PocketBase instance (preserving WebSockets and `/api/realtime` SSE).
+   - Reverse-proxies requests to either the Control Panel UI or the target PocketBase instance (preserving WebSockets and `/api/realtime` SSE).
 
 ### Persistent Volume Layout (`/data`)
 All mutable runtime state MUST live under a single configurable root (`DATA_DIR`, default `/data`) so Portainer only requires one volume or host bind mount:
@@ -28,7 +28,7 @@ All mutable runtime state MUST live under a single configurable root (`DATA_DIR`
 ```text
 /data/
 ├── control/
-│   └── pb_data/                  # Control-plane PocketBase DB (isolated from user instances)
+│   └── pb_data/                  # Control-panel PocketBase DB (isolated from user instances)
 ├── versions/
 │   └── <semver>/
 │       └── pocketbase            # Cached, checksum-verified PocketBase binary (chmod 0755)
@@ -41,14 +41,14 @@ All mutable runtime state MUST live under a single configurable root (`DATA_DIR`
         └── backups/              # Pre-upgrade / manual snapshots
 ```
 
-### Control-Plane Auth & State Synchronization
-- **Operator Auth (`_superusers`):** The Control Plane authenticates operators against PocketBase's built-in `_superusers` collection (`/api/collections/_superusers/auth-with-password`), and every management route checks `e.hasSuperuserAuth()`.
-- **First-Boot Bootstrap:** On startup, if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set, the Supervisor runs `pocketbase superuser upsert` against `/data/control/pb_data` before starting the Control Plane. If unset and no superuser exists yet, the UI exposes a guarded first-time setup flow (enabled only while `_superusers` count is `0`).
-- **Single Source of Truth:** Control-plane SQLite (`instances` collection) stores desired configuration (`name`, `slug`, `port`, `versionMode`, `pinnedVersion`, `autostart`). The Supervisor holds live process state in memory (`status`, `pid`, `startedAt`, `resolvedVersion`, `lastError`, `logs`). On boot, after Control Plane passes `/api/health`, the Supervisor fetches `GET /api/host/internal/bootstrap` (protected by `X-Supervisor-Token`) to auto-start enabled instances.
+### Control-Panel Auth & State Synchronization
+- **Operator Auth (`_superusers`):** The Control Panel authenticates operators against PocketBase's built-in `_superusers` collection (`/api/collections/_superusers/auth-with-password`), and every management route checks `e.hasSuperuserAuth()`.
+- **First-Boot Bootstrap:** On startup, if `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set, the Supervisor runs `pocketbase superuser upsert` against `/data/control/pb_data` before starting the Control Panel. If unset and no superuser exists yet, the UI exposes a guarded first-time setup flow (enabled only while `_superusers` count is `0`).
+- **Single Source of Truth:** Control-panel SQLite (`instances` collection) stores desired configuration (`name`, `slug`, `port`, `versionMode`, `pinnedVersion`, `autostart`). The Supervisor holds live process state in memory (`status`, `pid`, `startedAt`, `resolvedVersion`, `lastError`, `logs`). On boot, after Control Panel passes `/api/health`, the Supervisor fetches `GET /api/host/internal/bootstrap` (protected by `X-Supervisor-Token`) to auto-start enabled instances.
 
 ### Mandatory Security & Reliability Guardrails
 - **Auth on all control endpoints:** Never expose instance creation, start/stop, deletion, logs, or version upgrades without verifying an authenticated operator session (`e.hasSuperuserAuth()`).
-- **Authenticated internal IPC:** Protect the Supervisor HTTP/socket interface (`127.0.0.1:8091`) and Control-Plane internal bootstrap endpoint with an ephemeral per-boot bearer token (`SUPERVISOR_TOKEN` passed via environment variable to both processes) and bind strictly to `127.0.0.1`.
+- **Authenticated internal IPC:** Protect the Supervisor HTTP/socket interface (`127.0.0.1:8091`) and Control-Panel internal bootstrap endpoint with an ephemeral per-boot bearer token (`SUPERVISOR_TOKEN` passed via environment variable to both processes) and bind strictly to `127.0.0.1`.
 - **Path-traversal & zip-slip prevention:** Validate every instance slug against `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$`, reject reserved names (`control`, `api`, `admin`, `versions`, `assets`, `healthz`), assert `path.resolve(INSTANCES_DIR, slug).startsWith(INSTANCES_DIR + path.sep)` before any filesystem operation, and extract only the verified `pocketbase` binary entry from release archives.
 - **Binary supply-chain verification:** Verify downloaded PocketBase release `.zip` archives against the official GitHub release `checksums.txt` SHA-256 digest before extracting and marking executable.
 - **Graceful shutdown & SQLite safety:** Forward `SIGTERM`/`SIGINT` to all running PocketBase child processes and wait for clean exit before the container terminates so SQLite WAL journals flush cleanly.
@@ -72,7 +72,7 @@ All mutable runtime state MUST live under a single configurable root (`DATA_DIR`
 
 ---
 
-### Phase 2: Control-Plane Schema & PocketPages API (`pb_migrations/` & `pb_hooks/`)
+### Phase 2: Control-Panel Schema & PocketPages API (`pb_migrations/` & `pb_hooks/`)
 - [x] **Create PocketBase migrations in `pb_migrations/`:**
   - `instances` collection:
     - `name` (text, required)
@@ -124,10 +124,10 @@ Create a Node.js module (e.g., `supervisor/`) using native `node:child_process`,
   - Handle process crash detection (exponential backoff or status = `error` with exit code) and graceful `SIGTERM` shutdown of all children.
   - Reconcile/auto-start instances marked `autostart: true` on boot, and optionally run a periodic check for `latest` updates (`AUTO_UPDATE_INTERVAL_HOURS`).
 - [x] **Reverse Proxy (`supervisor/proxy.js`):**
-  - **Primary — Subdomain routing:** When `BASE_DOMAIN` is configured (e.g., `pb.example.com`), route `<slug>.<BASE_DOMAIN>` → `http://127.0.0.1:<instancePort>` and `<BASE_DOMAIN>` (or `host.<BASE_DOMAIN>`) → Control Plane (`http://127.0.0.1:8090`). Subdomain routing ensures PocketBase's `/_/` Admin UI and `/api/realtime` SSE work at `/` without path-rewriting issues.
+  - **Primary — Subdomain routing:** When `BASE_DOMAIN` is configured (e.g., `pb.example.com`), route `<slug>.<BASE_DOMAIN>` → `http://127.0.0.1:<instancePort>` and `<BASE_DOMAIN>` (or `host.<BASE_DOMAIN>`) → Control Panel (`http://127.0.0.1:8090`). Subdomain routing ensures PocketBase's `/_/` Admin UI and `/api/realtime` SSE work at `/` without path-rewriting issues.
   - **Fallback — Port-per-instance routing:** When no wildcard DNS is available (LAN / local Portainer), allow binding/exposing a port range (e.g., `18000-18050`) directly to each instance.
   - Support WebSocket upgrades and unbuffered SSE streaming (`X-Accel-Buffering: no`).
-  - Expose unauthenticated `/healthz` returning `200 OK` only when the Supervisor and Control Plane are responsive.
+  - Expose unauthenticated `/healthz` returning `200 OK` only when the Supervisor and Control Panel are responsive.
 
 **Acceptance criteria:** Creating, starting, stopping, logging, and upgrading two concurrent PocketBase instances on different versions works end-to-end in local dev.
 
@@ -140,7 +140,7 @@ Reuse the existing Vite + Vue 3 + Pinia + Vue Router + Tailwind/DaisyUI pipeline
   - SSR layout injects theme (`nord` / `dark`), `appConfig` (`baseDomain`, `routingMode`, `authRequired`), and Vite asset tags from `pb_public/assets/manifest.json`.
   - Keep non-blocking SSR shell fast; delegate interactive state management to Vue + Pinia stores.
 - [x] **Vue Views & Stores (`src/`):**
-  - **Login View:** Authenticates against PocketBase control-plane auth (`/api/collections/.../auth-with-password`).
+  - **Login View:** Authenticates against PocketBase control-panel auth (`/api/collections/.../auth-with-password`).
   - **Dashboard / Instances View:**
     - Summary stats (total instances, running count, latest PB release available, disk usage).
     - Instance cards/table: name, subfolder path (`/data/instances/<slug>`), status badge (`running` / `stopped` / `error`), version badge (`0.39.6` or `latest → 0.39.6` with "Update Available" indicator), direct link to `/_/` Admin UI, and **Start / Stop / Restart / Logs / Settings / Delete** controls.
@@ -162,7 +162,7 @@ Reuse the existing Vite + Vue 3 + Pinia + Vue Router + Tailwind/DaisyUI pipeline
   - **Stage 1 (Builder):** `node:22-bookworm-slim` → `npm ci` → `npm run build` (compiles Vue SPA into `pb_public/assets/`).
   - **Stage 2 (Runtime):** `node:22-bookworm-slim` (glibc-based so prebuilt PocketBase binaries work reliably across versions; install `ca-certificates`, `unzip`, `tini`).
   - Copy compiled assets, `pb_hooks/`, `pb_migrations/`, `supervisor/`, and `package.json` (`npm ci --omit=dev`).
-  - Download or bundle the control-plane `pocketbase` binary at build time (checksum-verified) to `/usr/local/bin/pocketbase-control`.
+  - Download or bundle the control-panel `pocketbase` binary at build time (checksum-verified) to `/usr/local/bin/pocketbase-control`.
   - Expose `8080` (and optional instance port range), declare `VOLUME ["/data"]`, add `HEALTHCHECK` against `/healthz`, and use `ENTRYPOINT ["/usr/bin/tini", "--"]` with `CMD ["node", "supervisor/index.js"]`.
 - [x] **Create `docker-compose.yml` (Portainer Stack template):**
   - Configure service `pocket-host` with `restart: unless-stopped`, volume mount (`pocket_host_data:/data` or host bind mount for direct subfolder inspection), environment variables (`DATA_DIR=/data`, `PORT=8080`, `BASE_DOMAIN`, `GITHUB_TOKEN`, `ROUTING_MODE=subdomain|port`), and port mappings.

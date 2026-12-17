@@ -9,7 +9,7 @@ const { readEnv } = require("./http.js");
 const { allocateNextPort, serializeInstanceRecord } = require("./instances.js");
 
 /**
- * Return true if at least one control-plane superuser exists.
+ * Return true if at least one control-panel superuser exists.
  * @returns {boolean}
  */
 function hasAnySuperuser() {

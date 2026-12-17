@@ -110,7 +110,7 @@ Options:
   -u, --user <email>       Superuser email or SFTP_USER (env: POCKETHOST_USER)
       --password <pass>    Password (env: POCKETHOST_PASS or ADMIN_PASSWORD)
   -i, --key <path>         SSH private key path (env: POCKETHOST_SSH_KEY)
-      --http-url <url>     Control Plane URL for --restart (default: http://<host>:8080)
+      --http-url <url>     Control Panel URL for --restart (default: http://<host>:8080)
       --restart            Restart the target instance after upload
       --clean              Remove remote pb_hooks/pb_public/pb_migrations/node_modules before upload
       --skip-build         Skip running "npm run build"
@@ -255,7 +255,7 @@ async function restartRemoteInstance(httpUrl, slug, user, password) {
     });
     const authData = await authRes.json().catch(() => null);
     if (!authRes.ok || !authData?.token) {
-        throw new Error(`Control-plane login failed (${authRes.status}): ${authData?.message || "unauthorized"}`);
+        throw new Error(`Control-panel login failed (${authRes.status}): ${authData?.message || "unauthorized"}`);
     }
 
     const restartRes = await fetch(`${httpUrl}/api/host/instances/${encodeURIComponent(slug)}/restart`, {

@@ -7,7 +7,7 @@ services:
     container_name: pocket-host
     restart: unless-stopped
     ports:
-      # Control-plane UI + subdomain reverse proxy port
+      # Control-panel UI + subdomain reverse proxy port
       - "${PORT:-8080}:8080"
       # Embedded SFTP server for pushing PocketPages projects
       - "${SFTP_PORT:-2222}:2222"
@@ -29,7 +29,7 @@ services:
       BASE_DOMAIN: "${BASE_DOMAIN:-}"
       PUBLIC_HOST: "${PUBLIC_HOST:-}"
       LOCAL_IP: "${LOCAL_IP:-}"
-      # Initial control-plane superuser (optional; if omitted, initialize via /login on first boot)
+      # Initial control-panel superuser (optional; if omitted, initialize via /login on first boot)
       ADMIN_EMAIL: "${ADMIN_EMAIL:-}"
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
       # Optional GitHub token to avoid API rate limits when checking releases

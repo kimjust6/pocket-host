@@ -31,7 +31,7 @@ async function readJson(req) {
 }
 
 /**
- * Start the loopback-only IPC server for Control Plane -> Supervisor commands.
+ * Start the loopback-only IPC server for Control Panel -> Supervisor commands.
  * @param {Object} config
  * @param {Object} processManager
  * @param {Object} versionManager

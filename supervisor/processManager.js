@@ -38,7 +38,7 @@ function buildInstanceSpawnEnv(instanceEnvVars = {}) {
 }
 
 /**
- * Create the child-process manager for the Control Plane and managed PocketBase instances.
+ * Create the child-process manager for the Control Panel and managed PocketBase instances.
  * @param {Object} config
  * @param {Object} versionManager
  */
@@ -208,9 +208,9 @@ function createProcessManager(config, versionManager) {
                     config.adminPassword,
                     `--dir=${config.controlDataDir}`,
                 ]);
-                console.log(`[supervisor] Bootstrapped control-plane superuser (${config.adminEmail})`);
+                console.log(`[supervisor] Bootstrapped control-panel superuser (${config.adminEmail})`);
             } catch (err) {
-                console.warn(`[supervisor] Control-plane superuser bootstrap skipped/failed: ${err.message}`);
+                console.warn(`[supervisor] Control-panel superuser bootstrap skipped/failed: ${err.message}`);
             }
         }
 
@@ -245,13 +245,13 @@ function createProcessManager(config, versionManager) {
         controlProc.stderr.on("data", (chunk) => process.stderr.write(`[control] ${chunk}`));
         controlProc.on("exit", (code, signal) => {
             if (!shuttingDown) {
-                console.error(`[supervisor] Control-plane PocketBase exited unexpectedly (code=${code}, signal=${signal})`);
+                console.error(`[supervisor] Control-panel PocketBase exited unexpectedly (code=${code}, signal=${signal})`);
             }
         });
 
         const healthy = await waitForHttpHealth(config.controlPort, 20000);
         if (!healthy) {
-            throw new Error(`Control-plane PocketBase failed healthcheck on port ${config.controlPort}`);
+            throw new Error(`Control-panel PocketBase failed healthcheck on port ${config.controlPort}`);
         }
     }
 

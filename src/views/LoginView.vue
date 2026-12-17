@@ -45,8 +45,8 @@ async function handleSubmit() {
                 <p class="text-sm opacity-75">
                     {{
                         authStore.needsSetup
-                            ? 'Create the initial control-plane superuser to manage PocketBase instances.'
-                            : 'Sign in with your PocketHost control-plane superuser credentials.'
+                            ? 'Create the initial control-panel superuser to manage PocketBase instances.'
+                            : 'Sign in with your PocketHost control-panel superuser credentials.'
                     }}
                 </p>
 

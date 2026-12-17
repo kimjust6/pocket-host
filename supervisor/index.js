@@ -46,7 +46,7 @@ async function main() {
         console.log(`[supervisor] IPC listening on 127.0.0.1:${config.supervisorPort}`);
 
         await processManager.startControlPlane();
-        console.log(`[supervisor] Control Plane ready on 127.0.0.1:${config.controlPort}`);
+        console.log(`[supervisor] Control Panel ready on 127.0.0.1:${config.controlPort}`);
 
         await processManager.reconcileBootInstances();
 
