@@ -541,6 +541,7 @@ async function runPush(argv = process.argv.slice(2), ctx = {}) {
             }
         );
         try {
+            console.log(`[push] Connected. Verifying remote instance "/${opts.slug}"...`);
             const remoteRoot = `/${opts.slug}`;
             const exists = await sftp.exists(remoteRoot);
             if (!exists) {
@@ -558,24 +559,57 @@ async function runPush(argv = process.argv.slice(2), ctx = {}) {
                     }
                 }
             } else if (opts.prune) {
+                console.log(`[push] Checking remote files to prune...`);
                 const pruned = await pruneRemoteStale(sftp, remoteRoot, stagingDir, { isRoot: true });
-                if (pruned > 0) {
-                    console.log(`[push] Pruned ${pruned} stale remote item(s).`);
-                }
+                console.log(
+                    pruned > 0
+                        ? `[push] Pruned ${pruned} stale remote item(s).`
+                        : "[push] No stale remote files to prune."
+                );
             }
 
-            for (const entry of fs.readdirSync(stagingDir, { withFileTypes: true })) {
-                const localPath = path.join(stagingDir, entry.name);
-                const remotePath = `${remoteRoot}/${entry.name}`;
-                if (entry.isDirectory()) {
-                    console.log(`[push] Uploading directory ${entry.name}/...`);
-                    await sftp.uploadDir(localPath, remotePath);
-                } else if (entry.isFile()) {
-                    console.log(`[push] Uploading ${entry.name}...`);
-                    await sftp.fastPut(localPath, remotePath);
+            let uploadedCount = 0;
+            let lastLogAt = 0;
+            const totalFiles = Math.max(1, stats.files);
+            const logFileProgress = (srcPath) => {
+                uploadedCount += 1;
+                const rel = path.relative(stagingDir, srcPath) || path.basename(srcPath);
+                const now = Date.now();
+                const inNodeModules = rel.startsWith(`node_modules${path.sep}`) || rel.startsWith("node_modules/");
+                if (!inNodeModules || uploadedCount % 25 === 0 || now - lastLogAt >= 1500 || uploadedCount === totalFiles) {
+                    lastLogAt = now;
+                    const pct = Math.min(100, Math.round((uploadedCount / totalFiles) * 100));
+                    console.log(`[push]   [${uploadedCount}/${totalFiles} ${pct}%] ${rel}`);
+                }
+            };
+
+            const onUpload = (info) => {
+                if (info?.source) logFileProgress(info.source);
+            };
+            sftp.on("upload", onUpload);
+
+            try {
+                for (const entry of fs.readdirSync(stagingDir, { withFileTypes: true })) {
+                    const localPath = path.join(stagingDir, entry.name);
+                    const remotePath = `${remoteRoot}/${entry.name}`;
+                    if (entry.isDirectory()) {
+                        const dirStats = countFilesAndBytes(localPath);
+                        console.log(`[push] Uploading directory ${entry.name}/ (${dirStats.files} files)...`);
+                        await sftp.uploadDir(localPath, remotePath);
+                    } else if (entry.isFile()) {
+                        console.log(`[push] Uploading ${entry.name}...`);
+                        await sftp.fastPut(localPath, remotePath);
+                        logFileProgress(localPath);
+                    }
+                }
+            } finally {
+                if (typeof sftp.off === "function") {
+                    sftp.off("upload", onUpload);
+                } else if (typeof sftp.removeListener === "function") {
+                    sftp.removeListener("upload", onUpload);
                 }
             }
-            console.log(`[push] Upload complete to /data/instances/${opts.slug}/.`);
+            console.log(`[push] Upload complete (${uploadedCount} files) to /data/instances/${opts.slug}/.`);
         } finally {
             await sftp.end();
         }
