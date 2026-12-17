@@ -79,6 +79,10 @@ function loadConfig(env = process.env) {
         controlPocketBaseBin: String(env.CONTROL_PB_BIN || "pocketone").trim(),
         supervisorToken: env.SUPERVISOR_TOKEN,
         viteDev: env.VITE_DEV === "true",
+        dockerImage: String(env.DOCKER_IMAGE || "mletemps/pocket-host").trim() || "mletemps/pocket-host",
+        dockerUpdateWebhookUrl: String(env.DOCKER_UPDATE_WEBHOOK_URL || "").trim(),
+        dockerUpdateWebhookToken: String(env.DOCKER_UPDATE_WEBHOOK_TOKEN || "").trim(),
+        currentVersion: require("../package.json").version,
     };
 }
 

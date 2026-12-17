@@ -41,9 +41,15 @@ services:
       NPM_IDENTITY: "${NPM_IDENTITY:-}"
       NPM_SECRET: "${NPM_SECRET:-}"
       NPM_FORWARD_HOST: "${NPM_FORWARD_HOST:-}"
+      # Optional Portainer/Watchtower webhook for triggering `Update Docker Image` from /versions
+      DOCKER_IMAGE: "${DOCKER_IMAGE:-mletemps/pocket-host}"
+      DOCKER_UPDATE_WEBHOOK_URL: "${DOCKER_UPDATE_WEBHOOK_URL:-}"
+      DOCKER_UPDATE_WEBHOOK_TOKEN: "${DOCKER_UPDATE_WEBHOOK_TOKEN:-}"
     volumes:
       # Replace with a host path (e.g. /srv/pocket-host:/data) to browse instance subfolders directly
       - pocket_host_data:/data
+      # Optional: enables one-click "Upgrade Docker Image" from the /versions UI
+      - /var/run/docker.sock:/var/run/docker.sock
 
 volumes:
   pocket_host_data:

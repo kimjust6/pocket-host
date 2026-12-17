@@ -152,6 +152,15 @@ export const hostApi = {
             body: JSON.stringify({}),
         });
     },
+    checkDockerRelease() {
+        return apiRequest('/api/host/docker/check');
+    },
+    updateDockerImage() {
+        return apiRequest('/api/host/docker/update', {
+            method: 'POST',
+            body: JSON.stringify({}),
+        });
+    },
     listAuditLogs(limit = 50) {
         return apiRequest(`/api/host/audit?limit=${encodeURIComponent(limit)}`);
     },

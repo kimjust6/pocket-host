@@ -1,6 +1,7 @@
 const http = require("node:http");
 const crypto = require("node:crypto");
 const { createNpmClient } = require("./npmClient.js");
+const { createDockerUpdater } = require("./dockerUpdater.js");
 
 const npmClient = createNpmClient();
 
@@ -53,6 +54,7 @@ async function readJson(req) {
  * @returns {Promise<http.Server>}
  */
 function startIpcServer(config, processManager, versionManager) {
+    const dockerUpdater = createDockerUpdater(config);
     const server = http.createServer(async (req, res) => {
         const auth = String(req.headers.authorization || "");
         const token = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : "";
@@ -181,6 +183,16 @@ function startIpcServer(config, processManager, versionManager) {
             if (method === "DELETE" && verMatch) {
                 const version = decodeURIComponent(verMatch[1]);
                 const result = versionManager.deleteCachedVersion(version);
+                return sendJson(res, 200, result);
+            }
+
+            if (method === "GET" && pathname === "/internal/docker/check") {
+                const result = await dockerUpdater.checkLatestRelease();
+                return sendJson(res, 200, result);
+            }
+
+            if (method === "POST" && pathname === "/internal/docker/update") {
+                const result = await dockerUpdater.triggerDockerUpdate();
                 return sendJson(res, 200, result);
             }
 

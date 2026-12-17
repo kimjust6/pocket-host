@@ -13,6 +13,9 @@ export const useHostStore = defineStore('host', () => {
     const loadingVersions = ref(false);
     const loadingAudit = ref(false);
     const upgradingAll = ref(false);
+    const dockerStatus = ref(null);
+    const checkingDocker = ref(false);
+    const updatingDocker = ref(false);
     const busySlugs = ref({});
     const busyVersions = ref({});
     const error = ref('');
@@ -192,6 +195,26 @@ export const useHostStore = defineStore('host', () => {
         }
     }
 
+    async function checkDockerRelease() {
+        checkingDocker.value = true;
+        try {
+            const data = await hostApi.checkDockerRelease();
+            dockerStatus.value = data;
+            return data;
+        } finally {
+            checkingDocker.value = false;
+        }
+    }
+
+    async function updateDockerImage() {
+        updatingDocker.value = true;
+        try {
+            return await hostApi.updateDockerImage();
+        } finally {
+            updatingDocker.value = false;
+        }
+    }
+
     return {
         instances,
         versions,
@@ -203,6 +226,9 @@ export const useHostStore = defineStore('host', () => {
         loadingVersions,
         loadingAudit,
         upgradingAll,
+        dockerStatus,
+        checkingDocker,
+        updatingDocker,
         busySlugs,
         busyVersions,
         error,
@@ -221,5 +247,7 @@ export const useHostStore = defineStore('host', () => {
         deleteVersion,
         upgradeAllLatest,
         fetchAuditLogs,
+        checkDockerRelease,
+        updateDockerImage,
     };
 });

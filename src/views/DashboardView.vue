@@ -16,6 +16,7 @@ const hostStore = useHostStore();
 const createSubmitting = ref(false);
 const createError = ref('');
 const actionMessage = ref('');
+const dockerError = ref('');
 
 const selectedSlug = computed(() => (typeof route.query.project === 'string' ? route.query.project : ''));
 const activeTab = computed(() => {
@@ -131,6 +132,34 @@ async function handleUpgradeAll() {
     const res = await hostStore.upgradeAllLatest();
     actionMessage.value = `Checked latest releases (v${res?.latestVersion || 'unknown'}).`;
 }
+
+async function handleCheckDockerRelease() {
+    dockerError.value = '';
+    actionMessage.value = '';
+    try {
+        const res = await hostStore.checkDockerRelease();
+        if (res?.updateAvailable) {
+            actionMessage.value = `New Docker image available for ${res.image}: v${res.latestVersion} (current v${res.currentVersion}).`;
+        } else if (res?.latestVersion) {
+            actionMessage.value = `${res.image} is up to date (v${res.currentVersion}).`;
+        } else {
+            actionMessage.value = `Checked ${res?.image || 'mletemps/pocket-host'} (current v${res?.currentVersion || 'unknown'}).`;
+        }
+    } catch (err) {
+        dockerError.value = err.message;
+    }
+}
+
+async function handleUpdateDockerImage() {
+    dockerError.value = '';
+    actionMessage.value = '';
+    try {
+        const res = await hostStore.updateDockerImage();
+        actionMessage.value = res?.message || 'Docker image update triggered.';
+    } catch (err) {
+        dockerError.value = err.message;
+    }
+}
 </script>
 
 <template>
@@ -204,8 +233,68 @@ async function handleUpgradeAll() {
         <div v-if="hostStore.error" class="alert alert-error text-sm">
             <span>{{ hostStore.error }}</span>
         </div>
+        <div v-if="dockerError" class="alert alert-error text-sm">
+            <span>{{ dockerError }}</span>
+        </div>
         <div v-if="actionMessage" class="alert alert-success text-sm py-2">
             <span>{{ actionMessage }}</span>
+        </div>
+
+        <div class="card bg-base-200 border border-base-content/10 p-4">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div class="space-y-1">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <h2 class="text-base font-semibold text-base-content">PocketHost Docker Image</h2>
+                        <code class="text-xs opacity-75">{{ hostStore.dockerStatus?.image || 'mletemps/pocket-host' }}</code>
+                        <span
+                            v-if="hostStore.dockerStatus?.updateAvailable"
+                            class="badge badge-warning badge-sm"
+                        >
+                            Update available: v{{ hostStore.dockerStatus.latestVersion }}
+                        </span>
+                        <span
+                            v-else-if="hostStore.dockerStatus && hostStore.dockerStatus.latestVersion"
+                            class="badge badge-success badge-sm"
+                        >
+                            Up to date (v{{ hostStore.dockerStatus.currentVersion }})
+                        </span>
+                    </div>
+                    <p class="text-xs opacity-70">
+                        <template v-if="hostStore.dockerStatus">
+                            Running <span class="font-mono">v{{ hostStore.dockerStatus.currentVersion }}</span>
+                            <template v-if="hostStore.dockerStatus.latestVersion">
+                                · Latest on Docker Hub: <span class="font-mono">v{{ hostStore.dockerStatus.latestVersion }}</span>
+                            </template>
+                            <template v-if="hostStore.dockerStatus.lastUpdated">
+                                · Published {{ hostStore.dockerStatus.lastUpdated.slice(0, 10) }}
+                            </template>
+                        </template>
+                        <template v-else>
+                            Check Docker Hub for new releases of <code>mletemps/pocket-host</code> and trigger an image update.
+                        </template>
+                    </p>
+                </div>
+                <div class="flex items-center gap-2 flex-wrap">
+                    <button
+                        type="button"
+                        class="btn btn-outline btn-sm"
+                        :disabled="hostStore.checkingDocker || hostStore.updatingDocker"
+                        @click="handleCheckDockerRelease"
+                    >
+                        <span v-if="hostStore.checkingDocker" class="loading loading-spinner loading-xs"></span>
+                        Check Docker Release
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-secondary btn-sm"
+                        :disabled="hostStore.updatingDocker || hostStore.checkingDocker"
+                        @click="handleUpdateDockerImage"
+                    >
+                        <span v-if="hostStore.updatingDocker" class="loading loading-spinner loading-xs"></span>
+                        Upgrade Docker Image
+                    </button>
+                </div>
+            </div>
         </div>
 
         <!-- Instance List -->
