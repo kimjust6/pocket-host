@@ -63,15 +63,17 @@ onMounted(() => {
             </p>
         </div>
 
-        <div v-if="errorMessage" class="alert alert-error text-sm">
+        <div v-if="errorMessage" role="alert" class="alert alert-error text-sm flex items-center justify-between gap-2">
             <span>{{ errorMessage }}</span>
+            <button type="button" class="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Dismiss error" @click="errorMessage = ''">✕</button>
         </div>
-        <div v-if="statusMessage" class="alert alert-success text-sm py-2">
+        <div v-if="statusMessage" role="status" class="alert alert-success text-sm py-2 flex items-center justify-between gap-2">
             <span>{{ statusMessage }}</span>
+            <button type="button" class="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Dismiss message" @click="statusMessage = ''">✕</button>
         </div>
 
         <form @submit.prevent="handleSave" class="card bg-base-200 border border-base-content/10">
-            <div class="card-body space-y-5">
+            <div class="card-body p-4 sm:p-6 space-y-5">
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                     <div>
                         <h2 class="font-semibold text-base text-base-content">Instance Crash Recovery</h2>
@@ -123,7 +125,7 @@ onMounted(() => {
                 <div class="card-actions justify-end pt-2 border-t border-base-content/10">
                     <button
                         type="submit"
-                        class="btn btn-primary btn-sm"
+                        class="btn btn-primary btn-sm w-full sm:w-auto"
                         :disabled="hostStore.loadingSettings || hostStore.savingSettings"
                     >
                         <span v-if="hostStore.savingSettings" class="loading loading-spinner loading-xs"></span>

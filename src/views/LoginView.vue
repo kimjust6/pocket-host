@@ -9,6 +9,7 @@ const authStore = useAuthStore();
 const email = ref('');
 const password = ref('');
 const confirmPassword = ref('');
+const showPassword = ref(false);
 const submitting = ref(false);
 const error = ref('');
 
@@ -52,8 +53,9 @@ async function handleSubmit() {
 
                 <form class="mt-4 space-y-4" @submit.prevent="handleSubmit">
                     <div class="form-control">
-                        <label class="label py-1"><span class="label-text font-medium">Email</span></label>
+                        <label class="label py-1" for="login-email"><span class="label-text font-medium">Email</span></label>
                         <input
+                            id="login-email"
                             v-model="email"
                             type="email"
                             required
@@ -64,23 +66,36 @@ async function handleSubmit() {
                     </div>
 
                     <div class="form-control">
-                        <label class="label py-1"><span class="label-text font-medium">Password</span></label>
-                        <input
-                            v-model="password"
-                            type="password"
-                            required
-                            minlength="10"
-                            autocomplete="current-password"
-                            placeholder="••••••••••••"
-                            class="input input-bordered w-full bg-base-100"
-                        />
+                        <label class="label py-1" for="login-password"><span class="label-text font-medium">Password</span></label>
+                        <div class="join w-full">
+                            <input
+                                id="login-password"
+                                v-model="password"
+                                :type="showPassword ? 'text' : 'password'"
+                                required
+                                minlength="10"
+                                :autocomplete="authStore.needsSetup ? 'new-password' : 'current-password'"
+                                placeholder="••••••••••••"
+                                class="input input-bordered join-item w-full bg-base-100"
+                            />
+                            <button
+                                type="button"
+                                class="btn btn-outline border-base-content/20 join-item px-3 text-xs"
+                                :aria-label="showPassword ? 'Hide password' : 'Show password'"
+                                :aria-pressed="showPassword"
+                                @click="showPassword = !showPassword"
+                            >
+                                {{ showPassword ? 'Hide' : 'Show' }}
+                            </button>
+                        </div>
                     </div>
 
                     <div v-if="authStore.needsSetup" class="form-control">
-                        <label class="label py-1"><span class="label-text font-medium">Confirm Password</span></label>
+                        <label class="label py-1" for="login-confirm-password"><span class="label-text font-medium">Confirm Password</span></label>
                         <input
+                            id="login-confirm-password"
                             v-model="confirmPassword"
-                            type="password"
+                            :type="showPassword ? 'text' : 'password'"
                             required
                             minlength="10"
                             autocomplete="new-password"
@@ -89,7 +104,7 @@ async function handleSubmit() {
                         />
                     </div>
 
-                    <div v-if="error" class="alert alert-error text-sm py-2">
+                    <div v-if="error" role="alert" class="alert alert-error text-sm py-2">
                         <span>{{ error }}</span>
                     </div>
 

@@ -266,25 +266,27 @@ async function handleUpdateDockerImage() {
             </div>
         </div>
 
-        <div v-if="!hostStore.supervisorConnected" class="alert alert-warning text-sm">
+        <div v-if="!hostStore.supervisorConnected" role="alert" class="alert alert-warning text-sm">
             <span>Supervisor IPC is unreachable. Live process status and lifecycle actions may be unavailable.</span>
         </div>
-        <div v-if="hostStore.error" class="alert alert-error text-sm">
+        <div v-if="hostStore.error" role="alert" class="alert alert-error text-sm">
             <span>{{ hostStore.error }}</span>
         </div>
-        <div v-if="dockerError" class="alert alert-error text-sm">
+        <div v-if="dockerError" role="alert" class="alert alert-error text-sm flex items-center justify-between gap-2">
             <span>{{ dockerError }}</span>
+            <button type="button" class="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Dismiss error" @click="dockerError = ''">✕</button>
         </div>
-        <div v-if="actionMessage" class="alert alert-success text-sm py-2">
+        <div v-if="actionMessage" role="status" class="alert alert-success text-sm py-2 flex items-center justify-between gap-2">
             <span>{{ actionMessage }}</span>
+            <button type="button" class="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Dismiss message" @click="actionMessage = ''">✕</button>
         </div>
 
         <div class="card bg-base-200 border border-base-content/10 p-4">
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                <div class="space-y-1">
+                <div class="space-y-1 min-w-0">
                     <div class="flex items-center gap-2 flex-wrap">
                         <h2 class="text-base font-semibold text-base-content">PocketHost Docker Image</h2>
-                        <code class="text-xs opacity-75">{{ hostStore.dockerStatus?.image || 'mletemps/pocket-host' }}</code>
+                        <code class="text-xs opacity-75 break-all">{{ hostStore.dockerStatus?.image || 'mletemps/pocket-host' }}</code>
                         <span
                             v-if="hostStore.dockerStatus?.updateAvailable"
                             class="badge badge-warning badge-sm"
@@ -370,7 +372,7 @@ async function handleUpdateDockerImage() {
                         <select
                             v-model="statusFilter"
                             aria-label="Filter by status"
-                            class="select select-bordered select-sm"
+                            class="select select-bordered select-sm flex-1 sm:flex-none min-w-[8rem]"
                         >
                             <option value="all">All statuses</option>
                             <option value="running">Running</option>
@@ -381,7 +383,7 @@ async function handleUpdateDockerImage() {
                         <select
                             v-model="versionModeFilter"
                             aria-label="Filter by version mode"
-                            class="select select-bordered select-sm"
+                            class="select select-bordered select-sm flex-1 sm:flex-none min-w-[8rem]"
                         >
                             <option value="all">All modes</option>
                             <option value="latest">Latest</option>
@@ -421,14 +423,14 @@ async function handleUpdateDockerImage() {
                 :key="inst.slug"
                 class="card bg-base-200 border border-base-content/10 hover:border-primary/40 transition-colors"
             >
-                <div class="card-body p-5 space-y-3">
+                <div class="card-body p-4 sm:p-5 space-y-3">
                     <div class="flex items-start justify-between gap-3">
-                        <div>
-                            <h2 class="font-bold text-lg text-base-content">{{ inst.name }}</h2>
-                            <p class="text-xs font-mono opacity-70">/data/instances/{{ inst.slug }} · :{{ inst.port }}</p>
+                        <div class="min-w-0 flex-1">
+                            <h2 class="font-bold text-lg text-base-content truncate">{{ inst.name }}</h2>
+                            <p class="text-xs font-mono opacity-70 truncate">/data/instances/{{ inst.slug }} · :{{ inst.port }}</p>
                             <p v-if="inst.description" class="text-xs opacity-75 mt-1 line-clamp-2">{{ inst.description }}</p>
                         </div>
-                        <span class="badge badge-sm uppercase font-semibold" :class="statusBadgeClass(inst.status)">
+                        <span class="badge badge-sm uppercase font-semibold shrink-0" :class="statusBadgeClass(inst.status)">
                             {{ inst.status }}
                         </span>
                     </div>
@@ -457,7 +459,7 @@ async function handleUpdateDockerImage() {
                     </p>
 
                     <div class="card-actions justify-between items-center flex-wrap gap-2 pt-2 border-t border-base-content/10">
-                        <div class="flex items-center gap-1.5">
+                        <div class="flex flex-wrap items-center gap-1.5">
                             <button
                                 v-if="inst.status !== 'running'"
                                 type="button"

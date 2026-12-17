@@ -9,7 +9,7 @@
 }
 
 html {
-    scroll-padding-top: 4rem;
+    scroll-padding-top: 4.5rem;
     scrollbar-gutter: stable;
 }
 
@@ -17,4 +17,11 @@ html,
 body {
     scrollbar-width: thin;
     scrollbar-color: oklch(var(--bc) / 0.22) transparent;
+}
+
+@layer base {
+    :focus-visible {
+        outline: 2px solid oklch(var(--p));
+        outline-offset: 2px;
+    }
 }

@@ -612,23 +612,33 @@ async function handleRemoveDomains() {
 </script>
 
 <template>
-    <div v-if="instance" class="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs" @click.self="requestClose">
-        <aside class="w-full max-w-2xl h-full bg-base-200 border-l border-base-content/10 flex flex-col shadow-2xl">
-            <header class="px-6 py-4 border-b border-base-content/10 flex items-center justify-between gap-4">
-                <div>
-                    <h2 class="text-lg font-bold text-base-content">{{ instance.name }}</h2>
-                    <p class="text-xs font-mono opacity-70">/data/instances/{{ instance.slug }} · port {{ instance.port }}</p>
+    <div
+        v-if="instance"
+        class="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs"
+        @click.self="requestClose"
+        @keydown.escape="pendingAction ? handlePromptCancel() : requestClose()"
+    >
+        <aside
+            role="dialog"
+            aria-modal="true"
+            :aria-label="`${instance.name} details`"
+            class="w-full max-w-2xl h-full bg-base-200 border-l border-base-content/10 flex flex-col shadow-2xl"
+        >
+            <header class="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-base-content/10 flex items-center justify-between gap-3">
+                <div class="min-w-0 flex-1">
+                    <h2 class="text-lg font-bold text-base-content truncate">{{ instance.name }}</h2>
+                    <p class="text-xs font-mono opacity-70 truncate">/data/instances/{{ instance.slug }} · port {{ instance.port }}</p>
                 </div>
-                <button type="button" class="btn btn-ghost btn-sm btn-square" @click="requestClose" aria-label="Close details">
+                <button type="button" class="btn btn-ghost btn-sm btn-square shrink-0" @click="requestClose" aria-label="Close details">
                     ✕
                 </button>
             </header>
 
-            <div role="tablist" class="tabs tabs-bordered px-6 pt-2 border-b border-base-content/10 bg-base-200">
+            <div role="tablist" class="tabs tabs-bordered px-4 sm:px-6 pt-2 border-b border-base-content/10 bg-base-200 overflow-x-auto flex-nowrap whitespace-nowrap">
                 <button
                     type="button"
                     role="tab"
-                    class="tab text-xs font-medium gap-1.5"
+                    class="tab text-xs font-medium gap-1.5 shrink-0"
                     :class="{ 'tab-active': activeTab === 'settings' }"
                     :aria-selected="activeTab === 'settings'"
                     @click="selectTab('settings')"
@@ -639,7 +649,7 @@ async function handleRemoveDomains() {
                 <button
                     type="button"
                     role="tab"
-                    class="tab text-xs font-medium gap-1.5"
+                    class="tab text-xs font-medium gap-1.5 shrink-0"
                     :class="{ 'tab-active': activeTab === 'domains' }"
                     :aria-selected="activeTab === 'domains'"
                     @click="selectTab('domains')"
@@ -650,7 +660,7 @@ async function handleRemoveDomains() {
                 <button
                     type="button"
                     role="tab"
-                    class="tab text-xs font-medium gap-1.5"
+                    class="tab text-xs font-medium gap-1.5 shrink-0"
                     :class="{ 'tab-active': activeTab === 'logs' }"
                     :aria-selected="activeTab === 'logs'"
                     @click="selectTab('logs')"
@@ -661,7 +671,7 @@ async function handleRemoveDomains() {
                 <button
                     type="button"
                     role="tab"
-                    class="tab text-xs font-medium text-error"
+                    class="tab text-xs font-medium text-error shrink-0"
                     :class="{ 'tab-active': activeTab === 'danger' }"
                     :aria-selected="activeTab === 'danger'"
                     @click="selectTab('danger')"
@@ -670,7 +680,7 @@ async function handleRemoveDomains() {
                 </button>
             </div>
 
-            <div class="flex-1 overflow-y-auto p-6 space-y-6">
+            <div class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
                 <!-- Version, Environment Variables & Boot Settings -->
                 <section v-show="activeTab === 'settings'" class="card bg-base-100 border border-base-content/10">
                     <div class="card-body p-4 space-y-4">
@@ -752,30 +762,34 @@ async function handleRemoveDomains() {
                             </div>
 
                             <div v-else class="space-y-2">
-                                <div v-for="(row, idx) in envRows" :key="idx" class="flex items-center gap-2">
+                                <div
+                                    v-for="(row, idx) in envRows"
+                                    :key="idx"
+                                    class="grid grid-cols-[1fr_auto] sm:grid-cols-[12rem_1fr_auto] gap-2 items-center bg-base-200/50 sm:bg-transparent p-2 sm:p-0 rounded-lg sm:rounded-none"
+                                >
                                     <input
                                         v-model="row.key"
                                         type="text"
                                         placeholder="KEY_NAME"
                                         aria-label="Environment variable name"
-                                        class="input input-bordered input-xs font-mono w-40 sm:w-48 bg-base-200"
+                                        class="input input-bordered input-xs font-mono w-full bg-base-200"
                                         @paste="handleRowKeyPaste($event, idx)"
-                                    />
-                                    <input
-                                        v-model="row.value"
-                                        type="text"
-                                        placeholder="value"
-                                        aria-label="Environment variable value"
-                                        class="input input-bordered input-xs font-mono flex-1 bg-base-200"
                                     />
                                     <button
                                         type="button"
-                                        class="btn btn-ghost btn-xs text-error"
+                                        class="btn btn-ghost btn-xs text-error sm:order-last"
                                         aria-label="Remove environment variable"
                                         @click="removeEnvRow(idx)"
                                     >
                                         ✕
                                     </button>
+                                    <input
+                                        v-model="row.value"
+                                        type="text"
+                                        placeholder="value"
+                                        aria-label="Environment variable value"
+                                        class="input input-bordered input-xs font-mono w-full bg-base-200 col-span-2 sm:col-span-1"
+                                    />
                                 </div>
                             </div>
 
@@ -893,8 +907,12 @@ async function handleRemoveDomains() {
                                         + Add Domain
                                     </button>
                                 </div>
-                                <div v-for="(row, idx) in domainRows" :key="idx" class="flex items-end gap-2">
-                                    <div class="form-control flex-1">
+                                <div
+                                    v-for="(row, idx) in domainRows"
+                                    :key="idx"
+                                    class="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_1fr_auto] gap-2 items-end bg-base-200/50 sm:bg-transparent p-2 sm:p-0 rounded-lg sm:rounded-none"
+                                >
+                                    <div class="form-control min-w-0">
                                         <label v-if="idx === 0" class="label py-0.5">
                                             <span class="label-text text-[11px] opacity-70">Subdomain</span>
                                         </label>
@@ -906,7 +924,16 @@ async function handleRemoveDomains() {
                                             class="input input-bordered input-sm font-mono bg-base-200 w-full"
                                         />
                                     </div>
-                                    <div class="form-control flex-1">
+                                    <button
+                                        v-if="domainRows.length > 1"
+                                        type="button"
+                                        class="btn btn-ghost btn-sm text-error sm:order-last"
+                                        aria-label="Remove domain"
+                                        @click="removeDomainRow(idx)"
+                                    >
+                                        ✕
+                                    </button>
+                                    <div class="form-control min-w-0 col-span-2 sm:col-span-1">
                                         <label v-if="idx === 0" class="label py-0.5">
                                             <span class="label-text text-[11px] opacity-70">Domain</span>
                                         </label>
@@ -918,15 +945,6 @@ async function handleRemoveDomains() {
                                             class="input input-bordered input-sm font-mono bg-base-200 w-full"
                                         />
                                     </div>
-                                    <button
-                                        v-if="domainRows.length > 1"
-                                        type="button"
-                                        class="btn btn-ghost btn-sm text-error"
-                                        aria-label="Remove domain"
-                                        @click="removeDomainRow(idx)"
-                                    >
-                                        ✕
-                                    </button>
                                 </div>
                             </div>
 
@@ -1017,7 +1035,7 @@ async function handleRemoveDomains() {
                         <span class="badge badge-sm badge-ghost font-mono">{{ logs.length }} lines</span>
                     </div>
                     <div v-if="logError" class="text-xs text-warning">{{ logError }}</div>
-                    <div class="rounded-xl bg-neutral text-neutral-content p-3 font-mono text-xs flex-1 min-h-72 overflow-y-auto space-y-1">
+                    <div class="rounded-xl bg-neutral text-neutral-content p-3 font-mono text-xs flex-1 min-h-60 sm:min-h-72 max-h-[62dvh] overflow-y-auto space-y-1">
                         <div v-if="logs.length === 0" class="opacity-60">Waiting for log output…</div>
                         <div v-for="(entry, idx) in logs" :key="idx" class="leading-relaxed break-all">
                             <span class="opacity-50">[{{ entry.ts?.slice(11, 19) }}]</span>
@@ -1086,15 +1104,15 @@ async function handleRemoveDomains() {
                         </p>
                     </div>
                 </div>
-                <div class="modal-action mt-6 pt-4 border-t border-base-content/10 flex items-center justify-between gap-2">
-                    <button type="button" class="btn btn-ghost btn-sm" @click="handlePromptCancel">
+                <div class="modal-action mt-6 pt-4 border-t border-base-content/10 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <button type="button" class="btn btn-ghost btn-sm w-full sm:w-auto" @click="handlePromptCancel">
                         Keep Editing
                     </button>
-                    <div class="flex items-center gap-2">
-                        <button type="button" class="btn btn-error btn-outline btn-sm" @click="handlePromptDiscard">
+                    <div class="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                        <button type="button" class="btn btn-error btn-outline btn-sm w-full sm:w-auto" @click="handlePromptDiscard">
                             Discard Changes
                         </button>
-                        <button type="button" class="btn btn-primary btn-sm" :disabled="busy || npmSaving" @click="handlePromptSave">
+                        <button type="button" class="btn btn-primary btn-sm w-full sm:w-auto" :disabled="busy || npmSaving" @click="handlePromptSave">
                             <span v-if="busy || npmSaving" class="loading loading-spinner loading-xs"></span>
                             Save &amp; Continue
                         </button>

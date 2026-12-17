@@ -67,13 +67,14 @@ async function handleUpgradeLatest() {
                     Official GitHub releases verified via SHA-256 <code>checksums.txt</code> and cached under <code>/data/versions</code>.
                 </p>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
                 <button
                     type="button"
                     class="btn btn-outline btn-sm"
                     :disabled="hostStore.upgradingAll"
                     @click="handleUpgradeLatest"
                 >
+                    <span v-if="hostStore.upgradingAll" class="loading loading-spinner loading-xs"></span>
                     Upgrade Latest Instances
                 </button>
                 <button
@@ -82,75 +83,127 @@ async function handleUpgradeLatest() {
                     :disabled="hostStore.loadingVersions"
                     @click="handleRefresh"
                 >
+                    <span v-if="hostStore.loadingVersions" class="loading loading-spinner loading-xs"></span>
                     Refresh GitHub Releases
                 </button>
             </div>
         </div>
 
-        <div v-if="hostStore.versionsError" class="alert alert-warning text-sm">
+        <div v-if="hostStore.versionsError" role="alert" class="alert alert-warning text-sm">
             <span>GitHub API warning: {{ hostStore.versionsError }}</span>
         </div>
-        <div v-if="actionError" class="alert alert-error text-sm">
+        <div v-if="actionError" role="alert" class="alert alert-error text-sm flex items-center justify-between gap-2">
             <span>{{ actionError }}</span>
+            <button type="button" class="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Dismiss error" @click="actionError = ''">✕</button>
         </div>
-        <div v-if="actionMessage" class="alert alert-success text-sm py-2">
+        <div v-if="actionMessage" role="status" class="alert alert-success text-sm py-2 flex items-center justify-between gap-2">
             <span>{{ actionMessage }}</span>
+            <button type="button" class="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Dismiss message" @click="actionMessage = ''">✕</button>
         </div>
 
-        <div class="card bg-base-200 border border-base-content/10 overflow-x-auto">
-            <table class="table table-sm">
-                <thead>
-                    <tr>
-                        <th>Version</th>
-                        <th>Published</th>
-                        <th>Status</th>
-                        <th>Binary Size</th>
-                        <th class="text-right">Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr v-if="hostStore.loadingVersions && hostStore.versions.length === 0">
-                        <td colspan="5" class="text-center py-8">
-                            <span class="loading loading-spinner loading-sm"></span>
-                        </td>
-                    </tr>
-                    <tr v-for="v in hostStore.versions" :key="v.version">
-                        <td class="font-mono font-semibold">
-                            v{{ v.version }}
-                            <span v-if="v.isLatest" class="badge badge-primary badge-xs ml-2">Latest</span>
-                        </td>
-                        <td class="text-xs opacity-75">
+        <div class="card bg-base-200 border border-base-content/10">
+            <!-- Mobile Card List -->
+            <div class="md:hidden divide-y divide-base-content/10">
+                <div v-if="hostStore.loadingVersions && hostStore.versions.length === 0" class="py-8 text-center">
+                    <span class="loading loading-spinner loading-sm"></span>
+                </div>
+                <div v-else-if="hostStore.versions.length === 0" class="py-8 px-4 text-center text-sm opacity-65">
+                    No PocketBase versions found.
+                </div>
+                <div v-for="v in hostStore.versions" :key="v.version" class="p-4 flex items-center justify-between gap-3">
+                    <div class="min-w-0 space-y-1">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="font-mono font-semibold text-sm">v{{ v.version }}</span>
+                            <span v-if="v.isLatest" class="badge badge-primary badge-xs">Latest</span>
+                            <span v-if="v.isDownloaded" class="badge badge-success badge-xs">Cached</span>
+                            <span v-else class="badge badge-ghost badge-xs">Remote</span>
+                        </div>
+                        <p class="text-xs opacity-70 font-mono">
                             {{ v.publishedAt ? v.publishedAt.slice(0, 10) : 'Local cache' }}
-                        </td>
-                        <td>
-                            <span v-if="v.isDownloaded" class="badge badge-success badge-sm">Cached</span>
-                            <span v-else class="badge badge-ghost badge-sm">Remote</span>
-                        </td>
-                        <td class="font-mono text-xs">{{ formatBytes(v.sizeBytes) }}</td>
-                        <td class="text-right space-x-2">
-                            <button
-                                v-if="!v.isDownloaded"
-                                type="button"
-                                class="btn btn-primary btn-xs"
-                                :disabled="hostStore.busyVersions[v.version]"
-                                @click="handleDownload(v.version)"
-                            >
-                                <span v-if="hostStore.busyVersions[v.version]" class="loading loading-spinner loading-xs"></span>
-                                Download
-                            </button>
-                            <button
-                                v-else
-                                type="button"
-                                class="btn btn-ghost btn-xs text-error"
-                                :disabled="hostStore.busyVersions[v.version]"
-                                @click="handleDelete(v.version)"
-                            >
-                                Prune
-                            </button>
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
+                            <template v-if="v.sizeBytes"> · {{ formatBytes(v.sizeBytes) }}</template>
+                        </p>
+                    </div>
+                    <div class="shrink-0">
+                        <button
+                            v-if="!v.isDownloaded"
+                            type="button"
+                            class="btn btn-primary btn-xs"
+                            :disabled="hostStore.busyVersions[v.version]"
+                            @click="handleDownload(v.version)"
+                        >
+                            <span v-if="hostStore.busyVersions[v.version]" class="loading loading-spinner loading-xs"></span>
+                            Download
+                        </button>
+                        <button
+                            v-else
+                            type="button"
+                            class="btn btn-ghost btn-xs text-error"
+                            :disabled="hostStore.busyVersions[v.version]"
+                            @click="handleDelete(v.version)"
+                        >
+                            <span v-if="hostStore.busyVersions[v.version]" class="loading loading-spinner loading-xs"></span>
+                            Prune
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Desktop Table -->
+            <div class="hidden md:block overflow-x-auto">
+                <table class="table table-sm">
+                    <thead>
+                        <tr>
+                            <th>Version</th>
+                            <th>Published</th>
+                            <th>Status</th>
+                            <th>Binary Size</th>
+                            <th class="text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-if="hostStore.loadingVersions && hostStore.versions.length === 0">
+                            <td colspan="5" class="text-center py-8">
+                                <span class="loading loading-spinner loading-sm"></span>
+                            </td>
+                        </tr>
+                        <tr v-for="v in hostStore.versions" :key="v.version">
+                            <td class="font-mono font-semibold">
+                                v{{ v.version }}
+                                <span v-if="v.isLatest" class="badge badge-primary badge-xs ml-2">Latest</span>
+                            </td>
+                            <td class="text-xs opacity-75">
+                                {{ v.publishedAt ? v.publishedAt.slice(0, 10) : 'Local cache' }}
+                            </td>
+                            <td>
+                                <span v-if="v.isDownloaded" class="badge badge-success badge-sm">Cached</span>
+                                <span v-else class="badge badge-ghost badge-sm">Remote</span>
+                            </td>
+                            <td class="font-mono text-xs">{{ formatBytes(v.sizeBytes) }}</td>
+                            <td class="text-right space-x-2">
+                                <button
+                                    v-if="!v.isDownloaded"
+                                    type="button"
+                                    class="btn btn-primary btn-xs"
+                                    :disabled="hostStore.busyVersions[v.version]"
+                                    @click="handleDownload(v.version)"
+                                >
+                                    <span v-if="hostStore.busyVersions[v.version]" class="loading loading-spinner loading-xs"></span>
+                                    Download
+                                </button>
+                                <button
+                                    v-else
+                                    type="button"
+                                    class="btn btn-ghost btn-xs text-error"
+                                    :disabled="hostStore.busyVersions[v.version]"
+                                    @click="handleDelete(v.version)"
+                                >
+                                    Prune
+                                </button>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
         </div>
     </section>
 </template>

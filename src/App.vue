@@ -36,7 +36,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <div class="drawer flex-1">
+    <a
+        href="#main-content"
+        class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 btn btn-primary btn-sm"
+    >
+        Skip to content
+    </a>
+    <div class="drawer flex-1" @keydown.escape="drawerOpen = false">
         <input id="my-drawer-3" v-model="drawerOpen" type="checkbox" class="drawer-toggle" aria-label="Toggle navigation drawer" />
         <div class="drawer-content flex min-h-full flex-col">
             <SiteNavbar
@@ -47,13 +53,14 @@ onBeforeUnmount(() => {
                 @toggle-theme="themeStore.toggleTheme()"
                 @logout="handleLogout"
             />
-            <main id="main-content" tabindex="-1" class="flex-1 pt-20 pb-10">
+            <main id="main-content" tabindex="-1" class="flex-1 pt-20 pb-10 focus:outline-none">
                 <router-view />
             </main>
         </div>
         <SiteSidebar
             :navigation="configStore.navigation"
             :is-authenticated="authStore.isAuthenticated"
+            :user-email="authStore.user?.email || ''"
             @close="drawerOpen = false"
             @logout="handleLogout"
         />

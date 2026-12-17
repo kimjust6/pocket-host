@@ -25,6 +25,7 @@ const errorMessage = ref('');
 
 const modalOpen = ref(false);
 const editingId = ref(null);
+const confirmDeleteId = ref(null);
 const modalSubmitting = ref(false);
 const modalError = ref('');
 const form = ref({
@@ -231,6 +232,7 @@ async function handleSaveProxyHost() {
 async function handleDeleteProxyHost(host) {
     errorMessage.value = '';
     statusMessage.value = '';
+    confirmDeleteId.value = null;
     try {
         await hostApi.deleteNpmProxyHost(host.id);
         statusMessage.value = `Deleted proxy host #${host.id}.`;
@@ -250,7 +252,7 @@ async function handleDeleteProxyHost(host) {
                     Create, modify, and link Nginx Proxy Manager reverse proxies directly to your PocketBase instances.
                 </p>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
                 <button
                     v-if="npmConfig.configured"
                     type="button"
@@ -258,6 +260,7 @@ async function handleDeleteProxyHost(host) {
                     :disabled="loadingProxies"
                     @click="fetchProxyHosts"
                 >
+                    <span v-if="loadingProxies" class="loading loading-spinner loading-xs"></span>
                     Refresh
                 </button>
                 <button
@@ -271,11 +274,13 @@ async function handleDeleteProxyHost(host) {
             </div>
         </div>
 
-        <div v-if="errorMessage" class="alert alert-error text-sm">
+        <div v-if="errorMessage" role="alert" class="alert alert-error text-sm flex items-center justify-between gap-2">
             <span>{{ errorMessage }}</span>
+            <button type="button" class="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Dismiss error" @click="errorMessage = ''">✕</button>
         </div>
-        <div v-if="statusMessage" class="alert alert-success text-sm py-2">
+        <div v-if="statusMessage" role="status" class="alert alert-success text-sm py-2 flex items-center justify-between gap-2">
             <span>{{ statusMessage }}</span>
+            <button type="button" class="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Dismiss message" @click="statusMessage = ''">✕</button>
         </div>
 
         <!-- Connection Settings -->
@@ -349,63 +354,122 @@ async function handleDeleteProxyHost(host) {
             </div>
         </div>
 
-        <!-- Proxy Hosts Table -->
-        <div v-if="npmConfig.configured" class="card bg-base-200 border border-base-content/10 overflow-x-auto">
-            <table class="table table-sm">
-                <thead>
-                    <tr>
-                        <th>Domain Names</th>
-                        <th>Destination</th>
-                        <th>SSL / Features</th>
-                        <th>Linked Instance</th>
-                        <th class="text-right">Actions</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr v-if="loadingProxies && proxyHosts.length === 0">
-                        <td colspan="5" class="text-center py-8">
-                            <span class="loading loading-spinner loading-sm"></span>
-                        </td>
-                    </tr>
-                    <tr v-else-if="proxyHosts.length === 0">
-                        <td colspan="5" class="text-center py-8 opacity-65">No proxy hosts found in Nginx Proxy Manager.</td>
-                    </tr>
-                    <tr v-for="host in proxyHosts" :key="host.id">
-                        <td class="font-mono text-xs font-semibold">
-                            <div v-for="dom in host.domain_names || []" :key="dom">{{ dom }}</div>
-                        </td>
-                        <td class="font-mono text-xs">
-                            {{ host.forward_scheme }}://{{ host.forward_host }}:{{ host.forward_port }}
-                        </td>
-                        <td class="space-x-1">
+        <!-- Proxy Hosts List / Table -->
+        <div v-if="npmConfig.configured" class="card bg-base-200 border border-base-content/10">
+            <!-- Mobile Card List -->
+            <div class="md:hidden divide-y divide-base-content/10">
+                <div v-if="loadingProxies && proxyHosts.length === 0" class="py-8 text-center">
+                    <span class="loading loading-spinner loading-sm"></span>
+                </div>
+                <div v-else-if="proxyHosts.length === 0" class="py-8 px-4 text-center text-sm opacity-65">
+                    No proxy hosts found in Nginx Proxy Manager.
+                </div>
+                <div v-for="host in proxyHosts" :key="host.id" class="p-4 space-y-2.5">
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0 font-mono text-xs font-semibold space-y-0.5">
+                            <div v-for="dom in host.domain_names || []" :key="dom" class="truncate">{{ dom }}</div>
+                        </div>
+                        <span v-if="instanceByProxyId.get(host.id)" class="badge badge-primary badge-sm font-mono shrink-0">
+                            {{ instanceByProxyId.get(host.id).slug }}
+                        </span>
+                    </div>
+                    <p class="font-mono text-xs opacity-75 truncate">
+                        {{ host.forward_scheme }}://{{ host.forward_host }}:{{ host.forward_port }}
+                    </p>
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <div class="flex flex-wrap items-center gap-1">
                             <span v-if="host.certificate_id" class="badge badge-success badge-xs">SSL</span>
                             <span v-else class="badge badge-ghost badge-xs">HTTP</span>
                             <span v-if="host.allow_websocket_upgrade" class="badge badge-info badge-xs">WS</span>
                             <span v-if="host.ssl_forced" class="badge badge-outline badge-xs">Force SSL</span>
-                        </td>
-                        <td class="text-xs font-mono">
-                            <span v-if="instanceByProxyId.get(host.id)" class="badge badge-primary badge-sm">
-                                {{ instanceByProxyId.get(host.id).slug }}
-                            </span>
-                            <span v-else class="opacity-50">—</span>
-                        </td>
-                        <td class="text-right space-x-2">
+                        </div>
+                        <div class="flex items-center gap-1.5">
                             <button type="button" class="btn btn-ghost btn-xs" @click="openEditModal(host)">Edit</button>
-                            <button type="button" class="btn btn-ghost btn-xs text-error" @click="handleDeleteProxyHost(host)">
+                            <template v-if="confirmDeleteId === host.id">
+                                <button type="button" class="btn btn-error btn-xs" @click="handleDeleteProxyHost(host)">Confirm</button>
+                                <button type="button" class="btn btn-ghost btn-xs" @click="confirmDeleteId = null">Cancel</button>
+                            </template>
+                            <button v-else type="button" class="btn btn-ghost btn-xs text-error" @click="confirmDeleteId = host.id">
                                 Delete
                             </button>
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Desktop Table -->
+            <div class="hidden md:block overflow-x-auto">
+                <table class="table table-sm">
+                    <thead>
+                        <tr>
+                            <th>Domain Names</th>
+                            <th>Destination</th>
+                            <th>SSL / Features</th>
+                            <th>Linked Instance</th>
+                            <th class="text-right">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-if="loadingProxies && proxyHosts.length === 0">
+                            <td colspan="5" class="text-center py-8">
+                                <span class="loading loading-spinner loading-sm"></span>
+                            </td>
+                        </tr>
+                        <tr v-else-if="proxyHosts.length === 0">
+                            <td colspan="5" class="text-center py-8 opacity-65">No proxy hosts found in Nginx Proxy Manager.</td>
+                        </tr>
+                        <tr v-for="host in proxyHosts" :key="host.id">
+                            <td class="font-mono text-xs font-semibold">
+                                <div v-for="dom in host.domain_names || []" :key="dom">{{ dom }}</div>
+                            </td>
+                            <td class="font-mono text-xs">
+                                {{ host.forward_scheme }}://{{ host.forward_host }}:{{ host.forward_port }}
+                            </td>
+                            <td class="space-x-1">
+                                <span v-if="host.certificate_id" class="badge badge-success badge-xs">SSL</span>
+                                <span v-else class="badge badge-ghost badge-xs">HTTP</span>
+                                <span v-if="host.allow_websocket_upgrade" class="badge badge-info badge-xs">WS</span>
+                                <span v-if="host.ssl_forced" class="badge badge-outline badge-xs">Force SSL</span>
+                            </td>
+                            <td class="text-xs font-mono">
+                                <span v-if="instanceByProxyId.get(host.id)" class="badge badge-primary badge-sm">
+                                    {{ instanceByProxyId.get(host.id).slug }}
+                                </span>
+                                <span v-else class="opacity-50">—</span>
+                            </td>
+                            <td class="text-right space-x-2 whitespace-nowrap">
+                                <button type="button" class="btn btn-ghost btn-xs" @click="openEditModal(host)">Edit</button>
+                                <template v-if="confirmDeleteId === host.id">
+                                    <button type="button" class="btn btn-error btn-xs" @click="handleDeleteProxyHost(host)">Confirm</button>
+                                    <button type="button" class="btn btn-ghost btn-xs" @click="confirmDeleteId = null">Cancel</button>
+                                </template>
+                                <button v-else type="button" class="btn btn-ghost btn-xs text-error" @click="confirmDeleteId = host.id">
+                                    Delete
+                                </button>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
         </div>
 
         <!-- Create / Edit Proxy Host Modal -->
-        <dialog class="modal" :class="{ 'modal-open': modalOpen }">
-            <div class="modal-box max-w-xl bg-base-200 border border-base-content/10">
-                <h3 class="font-bold text-lg text-base-content">
-                    {{ editingId ? `Edit Proxy Host #${editingId}` : 'New Nginx Proxy Host' }}
-                </h3>
+        <dialog class="modal" :class="{ 'modal-open': modalOpen }" @keydown.escape="!modalSubmitting && (modalOpen = false)">
+            <div class="modal-box max-w-xl max-h-[90dvh] overflow-y-auto bg-base-200 border border-base-content/10 p-5 sm:p-6">
+                <div class="flex items-center justify-between gap-3">
+                    <h3 class="font-bold text-lg text-base-content">
+                        {{ editingId ? `Edit Proxy Host #${editingId}` : 'New Nginx Proxy Host' }}
+                    </h3>
+                    <button
+                        type="button"
+                        class="btn btn-ghost btn-sm btn-square shrink-0"
+                        aria-label="Close modal"
+                        :disabled="modalSubmitting"
+                        @click="modalOpen = false"
+                    >
+                        ✕
+                    </button>
+                </div>
 
                 <form class="mt-4 space-y-4" @submit.prevent="handleSaveProxyHost">
                     <div class="form-control">
@@ -507,11 +571,11 @@ async function handleDeleteProxyHost(host) {
                         <span>{{ modalError }}</span>
                     </div>
 
-                    <div class="modal-action">
-                        <button type="button" class="btn btn-ghost btn-sm" :disabled="modalSubmitting" @click="modalOpen = false">
+                    <div class="modal-action flex-col-reverse sm:flex-row gap-2">
+                        <button type="button" class="btn btn-ghost btn-sm w-full sm:w-auto" :disabled="modalSubmitting" @click="modalOpen = false">
                             Cancel
                         </button>
-                        <button type="submit" class="btn btn-primary btn-sm" :disabled="modalSubmitting">
+                        <button type="submit" class="btn btn-primary btn-sm w-full sm:w-auto" :disabled="modalSubmitting">
                             <span v-if="modalSubmitting" class="loading loading-spinner loading-xs"></span>
                             {{ editingId ? 'Save Changes' : 'Create Proxy Host' }}
                         </button>

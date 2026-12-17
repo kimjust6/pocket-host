@@ -71,17 +71,35 @@ function handleSubmit() {
 </script>
 
 <template>
-    <dialog class="modal" :class="{ 'modal-open': open }">
-        <div class="modal-box max-w-lg bg-base-200 border border-base-content/10">
-            <h3 class="font-bold text-lg text-base-content">New PocketBase Instance</h3>
-            <p class="text-xs opacity-70 mt-1">
-                Each instance is isolated in its own subfolder under <code>/data/instances/&lt;slug&gt;</code>.
-            </p>
+    <dialog
+        class="modal"
+        :class="{ 'modal-open': open }"
+        @keydown.escape="!submitting && $emit('close')"
+    >
+        <div class="modal-box max-w-lg max-h-[90dvh] overflow-y-auto bg-base-200 border border-base-content/10 p-5 sm:p-6">
+            <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                    <h3 class="font-bold text-lg text-base-content">New PocketBase Instance</h3>
+                    <p class="text-xs opacity-70 mt-1">
+                        Each instance is isolated in its own subfolder under <code>/data/instances/&lt;slug&gt;</code>.
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    class="btn btn-ghost btn-sm btn-square shrink-0"
+                    aria-label="Close modal"
+                    :disabled="submitting"
+                    @click="$emit('close')"
+                >
+                    ✕
+                </button>
+            </div>
 
             <form class="mt-4 space-y-4" @submit.prevent="handleSubmit">
                 <div class="form-control">
-                    <label class="label py-1"><span class="label-text font-medium">Display Name</span></label>
+                    <label class="label py-1" for="create-instance-name"><span class="label-text font-medium">Display Name</span></label>
                     <input
+                        id="create-instance-name"
                         v-model="name"
                         type="text"
                         required
@@ -91,11 +109,12 @@ function handleSubmit() {
                 </div>
 
                 <div class="form-control">
-                    <label class="label py-1">
+                    <label class="label py-1 gap-2 flex-wrap" for="create-instance-slug">
                         <span class="label-text font-medium">Subfolder / Slug</span>
-                        <span class="label-text-alt font-mono opacity-70">/data/instances/{{ effectiveSlug || 'slug' }}</span>
+                        <span class="label-text-alt font-mono opacity-70 truncate max-w-full">/data/instances/{{ effectiveSlug || 'slug' }}</span>
                     </label>
                     <input
+                        id="create-instance-slug"
                         v-model="slug"
                         @input="slugEdited = true"
                         type="text"
@@ -108,16 +127,16 @@ function handleSubmit() {
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div class="form-control">
-                        <label class="label py-1"><span class="label-text font-medium">Version Policy</span></label>
-                        <select v-model="versionMode" class="select select-bordered w-full bg-base-100">
+                        <label class="label py-1" for="create-instance-version-mode"><span class="label-text font-medium">Version Policy</span></label>
+                        <select id="create-instance-version-mode" v-model="versionMode" class="select select-bordered w-full bg-base-100">
                             <option value="latest">Always Latest ({{ latestVersion ? `v${latestVersion}` : 'Auto' }})</option>
                             <option value="pinned">Pin Specific Version</option>
                         </select>
                     </div>
 
                     <div class="form-control" v-if="versionMode === 'pinned'">
-                        <label class="label py-1"><span class="label-text font-medium">PocketBase Version</span></label>
-                        <select v-model="pinnedVersion" class="select select-bordered w-full bg-base-100" required>
+                        <label class="label py-1" for="create-instance-pinned-version"><span class="label-text font-medium">PocketBase Version</span></label>
+                        <select id="create-instance-pinned-version" v-model="pinnedVersion" class="select select-bordered w-full bg-base-100" required>
                             <option v-for="v in versions" :key="v.version" :value="v.version">
                                 v{{ v.version }}{{ v.isDownloaded ? ' (cached)' : '' }}
                             </option>
@@ -125,12 +144,13 @@ function handleSubmit() {
                     </div>
                 </div>
 
-                <div class="divider text-xs opacity-60 my-2">Initial Superuser (defaults to control-panel credentials if blank)</div>
+                <div class="divider text-xs opacity-60 my-2 h-auto whitespace-normal text-center">Initial Superuser (defaults to control-panel credentials if blank)</div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div class="form-control">
-                        <label class="label py-1"><span class="label-text">Superuser Email</span></label>
+                        <label class="label py-1" for="create-instance-email"><span class="label-text">Superuser Email</span></label>
                         <input
+                            id="create-instance-email"
                             v-model="superuserEmail"
                             type="email"
                             placeholder="Default if blank"
@@ -138,8 +158,9 @@ function handleSubmit() {
                         />
                     </div>
                     <div class="form-control">
-                        <label class="label py-1"><span class="label-text">Password (10+ chars)</span></label>
+                        <label class="label py-1" for="create-instance-password"><span class="label-text">Password (10+ chars)</span></label>
                         <input
+                            id="create-instance-password"
                             v-model="superuserPassword"
                             type="password"
                             minlength="10"
@@ -149,26 +170,26 @@ function handleSubmit() {
                     </div>
                 </div>
 
-                <div class="flex flex-wrap gap-6 pt-1">
-                    <label class="label cursor-pointer gap-2">
+                <div class="flex flex-col sm:flex-row sm:flex-wrap gap-3 sm:gap-6 pt-1">
+                    <label class="label cursor-pointer justify-start gap-2.5 p-0">
                         <input v-model="autostart" type="checkbox" class="checkbox checkbox-primary checkbox-sm" />
                         <span class="label-text">Auto-start on container boot</span>
                     </label>
-                    <label class="label cursor-pointer gap-2">
+                    <label class="label cursor-pointer justify-start gap-2.5 p-0">
                         <input v-model="startNow" type="checkbox" class="checkbox checkbox-primary checkbox-sm" />
                         <span class="label-text">Start immediately</span>
                     </label>
                 </div>
 
-                <div v-if="error" class="alert alert-error text-sm py-2">
+                <div v-if="error" role="alert" class="alert alert-error text-sm py-2">
                     <span>{{ error }}</span>
                 </div>
 
-                <div class="modal-action">
-                    <button type="button" class="btn btn-ghost" :disabled="submitting" @click="$emit('close')">
+                <div class="modal-action flex-col-reverse sm:flex-row gap-2">
+                    <button type="button" class="btn btn-ghost w-full sm:w-auto" :disabled="submitting" @click="$emit('close')">
                         Cancel
                     </button>
-                    <button type="submit" class="btn btn-primary" :disabled="submitting">
+                    <button type="submit" class="btn btn-primary w-full sm:w-auto" :disabled="submitting">
                         <span v-if="submitting" class="loading loading-spinner loading-xs"></span>
                         Create Instance
                     </button>
@@ -176,7 +197,7 @@ function handleSubmit() {
             </form>
         </div>
         <form method="dialog" class="modal-backdrop">
-            <button type="button" @click="$emit('close')">close</button>
+            <button type="button" @click="!submitting && $emit('close')">close</button>
         </form>
     </dialog>
 </template>
