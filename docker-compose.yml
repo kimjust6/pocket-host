@@ -22,19 +22,20 @@ services:
       SFTP_PORT: "2222"
       SFTP_USER: "${SFTP_USER:-}"
       SFTP_PASS: "${SFTP_PASS:-}"
-      INSTANCE_PORT_START: "18000"
-      INSTANCE_PORT_END: "18020"
+      INSTANCE_PORT_START: "${INSTANCE_PORT_START:-18000}"
+      INSTANCE_PORT_END: "${INSTANCE_PORT_END:-18020}"
       # Use "port" for direct host:port links, or "subdomain" with wildcard DNS + BASE_DOMAIN
       ROUTING_MODE: "${ROUTING_MODE:-port}"
       BASE_DOMAIN: "${BASE_DOMAIN:-}"
       PUBLIC_HOST: "${PUBLIC_HOST:-}"
+      LOCAL_IP: "${LOCAL_IP:-}"
       # Initial control-plane superuser (optional; if omitted, initialize via /login on first boot)
       ADMIN_EMAIL: "${ADMIN_EMAIL:-}"
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
       # Optional GitHub token to avoid API rate limits when checking releases
       GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
       # Hours between background checks for "latest" instances (0 disables periodic auto-upgrade)
-      AUTO_UPDATE_INTERVAL_HOURS: "${AUTO_UPDATE_INTERVAL_HOURS:-6}"
+      AUTO_UPDATE_INTERVAL_HOURS: "${AUTO_UPDATE_INTERVAL_HOURS:-12}"
       # Optional Nginx Proxy Manager (NPM) API integration (also configurable in UI under /proxies)
       NPM_URL: "${NPM_URL:-}"
       NPM_IDENTITY: "${NPM_IDENTITY:-}"

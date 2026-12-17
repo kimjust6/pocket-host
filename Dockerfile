@@ -58,6 +58,8 @@ ENV NODE_ENV=production \
     SFTP_PORT=2222 \
     INSTANCE_PORT_START=18000 \
     INSTANCE_PORT_END=18999 \
+    ROUTING_MODE=port \
+    AUTO_UPDATE_INTERVAL_HOURS=12 \
     CONTROL_PB_BIN=/usr/local/bin/pocketbase
 
 RUN mkdir -p /data

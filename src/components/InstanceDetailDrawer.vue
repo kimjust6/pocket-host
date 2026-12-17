@@ -937,22 +937,49 @@ async function handleRemoveDomains() {
             </div>
         </aside>
 
-        <dialog class="modal" :class="{ 'modal-open': Boolean(pendingAction) }">
-            <div class="modal-box max-w-sm bg-base-200 border border-base-content/10">
-                <h3 class="font-bold text-base text-base-content">Unsaved Changes</h3>
-                <p class="text-xs opacity-80 mt-2">
-                    You have unsaved changes in the <span class="font-semibold capitalize">{{ activeTab }}</span> tab. Would you like to save or discard them?
-                </p>
-                <div class="modal-action flex-wrap gap-2">
-                    <button type="button" class="btn btn-ghost btn-xs" @click="handlePromptCancel">
+        <dialog
+            class="modal bg-black/50 backdrop-blur-xs"
+            :class="{ 'modal-open': Boolean(pendingAction) }"
+            @click.self="handlePromptCancel"
+        >
+            <div class="modal-box max-w-md bg-base-100 border border-base-content/15 shadow-2xl p-6">
+                <div class="flex items-start gap-3.5">
+                    <div class="rounded-xl bg-warning/15 text-warning p-2.5 shrink-0 mt-0.5">
+                        <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            class="w-5 h-5"
+                        >
+                            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                            <line x1="12" y1="9" x2="12" y2="13" />
+                            <line x1="12" y1="17" x2="12.01" y2="17" />
+                        </svg>
+                    </div>
+                    <div class="min-w-0">
+                        <h3 class="font-bold text-lg text-base-content leading-tight">Unsaved Changes</h3>
+                        <p class="text-sm text-base-content/75 mt-1.5 leading-relaxed">
+                            You have unsaved changes in the <span class="font-semibold capitalize text-base-content">{{ activeTab }}</span> tab. Would you like to save or discard them?
+                        </p>
+                    </div>
+                </div>
+                <div class="modal-action mt-6 pt-4 border-t border-base-content/10 flex items-center justify-between gap-2">
+                    <button type="button" class="btn btn-ghost btn-sm" @click="handlePromptCancel">
                         Keep Editing
                     </button>
-                    <button type="button" class="btn btn-error btn-outline btn-xs" @click="handlePromptDiscard">
-                        Discard Changes
-                    </button>
-                    <button type="button" class="btn btn-primary btn-xs" :disabled="busy || npmSaving" @click="handlePromptSave">
-                        Save &amp; Continue
-                    </button>
+                    <div class="flex items-center gap-2">
+                        <button type="button" class="btn btn-error btn-outline btn-sm" @click="handlePromptDiscard">
+                            Discard Changes
+                        </button>
+                        <button type="button" class="btn btn-primary btn-sm" :disabled="busy || npmSaving" @click="handlePromptSave">
+                            <span v-if="busy || npmSaving" class="loading loading-spinner loading-xs"></span>
+                            Save &amp; Continue
+                        </button>
+                    </div>
                 </div>
             </div>
         </dialog>

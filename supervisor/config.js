@@ -1,5 +1,6 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const {
     SLUG_REGEX,
@@ -8,6 +9,30 @@ const {
     DEFAULT_INSTANCE_PORT_START,
     DEFAULT_INSTANCE_PORT_END,
 } = require("../pb_hooks/pages/utils/constants.js");
+
+/**
+ * Detect the host's primary non-internal IPv4 LAN address (e.g. 192.168.x.x).
+ * @returns {string}
+ */
+function detectLocalIp() {
+    const interfaces = os.networkInterfaces();
+    const candidates = [];
+    for (const entries of Object.values(interfaces)) {
+        if (!Array.isArray(entries)) continue;
+        for (const entry of entries) {
+            if (!entry || entry.internal || entry.family !== "IPv4") continue;
+            if (entry.address.startsWith("169.254.")) continue;
+            candidates.push(entry.address);
+        }
+    }
+    return (
+        candidates.find((ip) => ip.startsWith("192.168.")) ||
+        candidates.find((ip) => ip.startsWith("10.")) ||
+        candidates.find((ip) => /^172\.(1[6-9]|2\d|3[01])\./.test(ip)) ||
+        candidates[0] ||
+        ""
+    );
+}
 
 /**
  * Load runtime configuration from environment variables with safe defaults.
@@ -46,6 +71,7 @@ function loadConfig(env = process.env) {
         routingMode: routingMode === "subdomain" ? "subdomain" : "port",
         baseDomain,
         publicHost: String(env.PUBLIC_HOST || "").trim(),
+        localIp: String(env.LOCAL_IP || "").trim() || detectLocalIp(),
         githubToken: String(env.GITHUB_TOKEN || "").trim(),
         autoUpdateIntervalHours: Math.max(0, Number(env.AUTO_UPDATE_INTERVAL_HOURS ?? 6) || 0),
         adminEmail: String(env.ADMIN_EMAIL || "").trim(),

@@ -65,6 +65,16 @@ function getViteAssets() {
 function buildLayoutContext(data = {}) {
     const baseDomain = readEnv("BASE_DOMAIN");
     const routingMode = readEnv("ROUTING_MODE", baseDomain ? "subdomain" : "port");
+    const publicHost = readEnv("PUBLIC_HOST");
+    const localIp = readEnv("LOCAL_IP");
+    const npmForwardHost = readEnv("NPM_FORWARD_HOST");
+    const isLanIp = (val) => /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.)\d+\.\d+$/.test(val);
+    const localHost =
+        publicHost ||
+        (localIp && !localIp.startsWith("172.") ? localIp : "") ||
+        (isLanIp(npmForwardHost) ? npmForwardHost : "") ||
+        localIp ||
+        "";
 
     return {
         viteAssets: getViteAssets(),
@@ -73,7 +83,8 @@ function buildLayoutContext(data = {}) {
             siteDescription: data.siteDescription || SITE_DESCRIPTION,
             routingMode,
             baseDomain,
-            publicHost: readEnv("PUBLIC_HOST"),
+            publicHost,
+            localHost,
             navigation: data.navigation || SITE_NAVIGATION,
         },
     };

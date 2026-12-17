@@ -236,6 +236,7 @@ function createProcessManager(config, versionManager) {
                 ROUTING_MODE: config.routingMode,
                 BASE_DOMAIN: config.baseDomain,
                 PUBLIC_HOST: config.publicHost,
+                LOCAL_IP: config.localIp || "",
             },
             stdio: ["ignore", "pipe", "pipe"],
         });

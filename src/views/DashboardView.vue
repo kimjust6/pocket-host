@@ -268,7 +268,7 @@ async function handleUpgradeAll() {
                         {{ inst.lastError }}
                     </p>
 
-                    <div class="card-actions justify-between items-center pt-2 border-t border-base-content/10">
+                    <div class="card-actions justify-between items-center flex-wrap gap-2 pt-2 border-t border-base-content/10">
                         <div class="flex items-center gap-1.5">
                             <button
                                 v-if="inst.status !== 'running'"
@@ -305,15 +305,28 @@ async function handleUpgradeAll() {
                             </button>
                         </div>
 
-                        <a
-                            v-if="inst.status === 'running'"
-                            :href="`${configStore.getInstanceBaseUrl(inst)}/_/`"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            class="btn btn-primary btn-outline btn-xs"
-                        >
-                            Open /_/ ↗
-                        </a>
+                        <div v-if="inst.status === 'running'" class="flex items-center gap-1.5 flex-wrap justify-end">
+                            <a
+                                v-if="configStore.getInstanceLocalUrl(inst)"
+                                :href="`${configStore.getInstanceLocalUrl(inst)}/_/`"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="btn btn-primary btn-outline btn-xs"
+                                :title="`${configStore.getInstanceLocalUrl(inst)}/_/`"
+                            >
+                                Local /_/ ↗
+                            </a>
+                            <a
+                                v-if="configStore.getInstanceNpmUrl(inst)"
+                                :href="`${configStore.getInstanceNpmUrl(inst)}/_/`"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="btn btn-secondary btn-outline btn-xs"
+                                :title="`${configStore.getInstanceNpmUrl(inst)}/_/`"
+                            >
+                                Domain /_/ ↗
+                            </a>
+                        </div>
                     </div>
                 </div>
             </article>

@@ -10,6 +10,7 @@ export const useConfigStore = defineStore('config', () => {
         routingMode: 'port',
         baseDomain: '',
         publicHost: '',
+        localHost: '',
         navigation: [
             { title: 'Instances', url: '/' },
             { title: 'Proxies', url: '/proxies' },
@@ -22,7 +23,34 @@ export const useConfigStore = defineStore('config', () => {
     const routingMode = ref(initialConfig.routingMode || 'port');
     const baseDomain = ref(initialConfig.baseDomain || '');
     const publicHost = ref(initialConfig.publicHost || '');
+    const localHost = ref(initialConfig.localHost || '');
     const navigation = ref(initialConfig.navigation || []);
+
+    function isLoopbackHost(hostname) {
+        const clean = String(hostname || '').trim().toLowerCase();
+        return !clean || clean === 'localhost' || clean === '127.0.0.1' || clean === '::1' || clean === '[::1]';
+    }
+
+    function getInstanceLocalUrl(inst) {
+        if (!inst || !inst.port) return '';
+        const browserHost = typeof window !== 'undefined' ? window.location.hostname : '';
+        const host =
+            publicHost.value ||
+            localHost.value ||
+            (!isLoopbackHost(browserHost) ? browserHost : '') ||
+            browserHost ||
+            'localhost';
+        return `http://${host}:${inst.port}`;
+    }
+
+    function getInstanceNpmUrl(inst) {
+        const domain = String(inst?.npmDomain || '').trim();
+        if (!domain) return '';
+        if (/^https?:\/\//i.test(domain)) {
+            return domain.replace(/\/+$/, '');
+        }
+        return `https://${domain.replace(/\/+$/, '')}`;
+    }
 
     function getInstanceBaseUrl(inst) {
         if (!inst) return '';
@@ -31,11 +59,7 @@ export const useConfigStore = defineStore('config', () => {
             const proto = typeof window !== 'undefined' ? window.location.protocol : 'https:';
             return `${proto}//${inst.slug}.${baseDomain.value}`;
         }
-        const host =
-            publicHost.value ||
-            (typeof window !== 'undefined' ? window.location.hostname : 'localhost');
-        const proto = typeof window !== 'undefined' ? window.location.protocol : 'http:';
-        return `${proto}//${host}:${inst.port}`;
+        return getInstanceLocalUrl(inst);
     }
 
     return {
@@ -43,7 +67,10 @@ export const useConfigStore = defineStore('config', () => {
         routingMode,
         baseDomain,
         publicHost,
+        localHost,
         navigation,
+        getInstanceLocalUrl,
+        getInstanceNpmUrl,
         getInstanceBaseUrl,
     };
 });
