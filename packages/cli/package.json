@@ -1,6 +1,6 @@
 {
   "name": "@mletemps/pocket-cli",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "license": "SEE LICENSE IN LICENSE",
   "description": "CLI to build, stage, and push PocketPages projects to PocketHost via SFTP.",
   "bin": {
