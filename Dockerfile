@@ -4,7 +4,7 @@ FROM node:22-bookworm-slim AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm install -g npm@12.2.3 && npm ci
 
 COPY vite.config.mjs tailwind.config.js postcss.config.mjs ./
 COPY src ./src
@@ -42,7 +42,7 @@ RUN set -eux; \
     rm -f /tmp/checksums.txt "/tmp/${zipName}"
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+RUN npm install -g npm@12.2.3 && npm ci --omit=dev
 
 COPY supervisor ./supervisor
 COPY pb_hooks ./pb_hooks

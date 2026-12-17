@@ -275,18 +275,53 @@ function createDockerUpdater(config, deps = {}) {
         return false;
     }
 
+    function extractContainerIdFromProc() {
+        for (const procFile of ["/proc/self/mountinfo", "/proc/self/cgroup"]) {
+            try {
+                const raw = fs.readFileSync(procFile, "utf8");
+                const match = raw.match(/(?:docker\/|containers\/)([a-f0-9]{64})/);
+                if (match) return match[1];
+            } catch (_) {}
+        }
+        return "";
+    }
+
+    async function inspectCurrentContainer() {
+        const candidates = [];
+        const host = os.hostname();
+        if (host) candidates.push(host);
+        const procId = extractContainerIdFromProc();
+        if (procId && !candidates.includes(procId)) candidates.push(procId);
+        const named = String(config.dockerContainerName || "pocket-host").trim();
+        if (named && !candidates.includes(named)) candidates.push(named);
+
+        let lastRes = null;
+        for (const candidate of candidates) {
+            const res = await dockerSocket(
+                socketPath,
+                "GET",
+                `/containers/${encodeURIComponent(candidate)}/json`,
+                null,
+                15000
+            );
+            if (res.status < 300 && res.json?.Id) {
+                return res;
+            }
+            lastRes = res;
+        }
+        throw new Error(
+            `Unable to inspect current container (${candidates.join(", ")}) via Docker socket: ${
+                lastRes?.json?.message || lastRes?.text || lastRes?.status || "not found"
+            }`
+        );
+    }
+
     async function upgradeViaDockerSocket(release = null) {
         const repo = normalizeDockerRepo(config.dockerImage || "mletemps/pocket-host");
         const tag = "latest";
         const targetImage = `${repo}:${tag}`;
-        const containerId = os.hostname();
 
-        const inspectRes = await dockerSocket(socketPath, "GET", `/containers/${encodeURIComponent(containerId)}/json`, null, 15000);
-        if (inspectRes.status >= 300 || !inspectRes.json?.Id) {
-            throw new Error(
-                `Unable to inspect current container (${containerId}) via Docker socket: ${inspectRes.json?.message || inspectRes.text || inspectRes.status}`
-            );
-        }
+        const inspectRes = await inspectCurrentContainer();
 
         let localRepoDigests = [];
         if (inspectRes.json?.Image) {

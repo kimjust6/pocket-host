@@ -191,4 +191,45 @@ describe("Docker Hub release checker & updater", () => {
             fs.rmSync(tmpSock, { force: true });
         }
     });
+
+    it("falls back to container name 'pocket-host' when os.hostname() is not a container ID", async () => {
+        const tmpSock = path.join(os.tmpdir(), `ph-mock-sock-fallback-${Date.now()}`);
+        fs.writeFileSync(tmpSock, "");
+        try {
+            const updater = createDockerUpdater(
+                {
+                    dockerImage: "mletemps/pocket-host",
+                    currentVersion: "1.0.5",
+                    dockerSocketPath: tmpSock,
+                },
+                {
+                    fetch: async () => ({
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            results: [{ name: "1.0.5", digest: "sha256:same", last_updated: "2026-12-16T20:00:00Z" }],
+                        }),
+                    }),
+                    dockerSocket: async (_sock, method, apiPath) => {
+                        if (method === "GET" && apiPath === "/containers/pocket-host/json") {
+                            return { status: 200, text: "", json: { Id: "ph123", Image: "sha256:img" } };
+                        }
+                        if (method === "GET" && apiPath.startsWith("/containers/")) {
+                            return { status: 404, text: "", json: { message: "No such container" } };
+                        }
+                        if (method === "GET" && apiPath.startsWith("/images/")) {
+                            return { status: 200, text: "", json: { RepoDigests: ["mletemps/pocket-host@sha256:same"] } };
+                        }
+                        throw new Error(`Unexpected call: ${method} ${apiPath}`);
+                    },
+                }
+            );
+
+            const res = await updater.triggerDockerUpdate();
+            assert.equal(res.ok, true);
+            assert.equal(res.alreadyLatest, true);
+        } finally {
+            fs.rmSync(tmpSock, { force: true });
+        }
+    });
 });

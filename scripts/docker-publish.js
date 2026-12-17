@@ -148,9 +148,24 @@ function main() {
     const { previous, next } = bumpPatchVersion(rootDir, { dryRun: opts.dryRun });
     console.log(`> version bump: ${previous} -> ${next}${opts.dryRun ? " (dry-run)" : ""}`);
 
-    const { fullRefs } = resolveRepositoryAndTags(opts, next);
+    let reverted = false;
+    function restoreVersionFiles() {
+        if (opts.dryRun || reverted) return;
+        reverted = true;
+        if (originalPkg !== null) fs.writeFileSync(pkgPath, originalPkg);
+        if (originalLock !== null) fs.writeFileSync(lockPath, originalLock);
+        console.log(`> reverted version back to ${previous}`);
+    }
+
+    const onSignal = (sig) => {
+        restoreVersionFiles();
+        process.exit(sig === "SIGINT" ? 130 : 143);
+    };
+    process.once("SIGINT", onSignal);
+    process.once("SIGTERM", onSignal);
 
     try {
+        const { fullRefs } = resolveRepositoryAndTags(opts, next);
         const username = getEnv("DOCKERHUB_USERNAME") || getEnv("DOCKER_USERNAME");
         const token = getEnv("DOCKERHUB_TOKEN") || getEnv("DOCKER_PASSWORD");
 
@@ -180,11 +195,11 @@ function main() {
 
         console.log(`\nDone! Pushed: ${fullRefs.join(", ")}`);
     } catch (err) {
-        if (!opts.dryRun) {
-            if (originalPkg !== null) fs.writeFileSync(pkgPath, originalPkg);
-            if (originalLock !== null) fs.writeFileSync(lockPath, originalLock);
-        }
+        restoreVersionFiles();
         throw err;
+    } finally {
+        process.off("SIGINT", onSignal);
+        process.off("SIGTERM", onSignal);
     }
 }
 
