@@ -4,7 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { resolveSafeInstanceDir, resolveSafeVersionPaths } = require("../supervisor/config.js");
-const { parseChecksums } = require("../supervisor/versions.js");
+const { parseChecksums, createVersionManager, getPlatformTarget } = require("../supervisor/versions.js");
 const { resolveProxyTarget, sendUnavailableResponse } = require("../supervisor/proxy.js");
 const { shouldAutostartOnBoot } = require("../supervisor/processManager.js");
 
@@ -126,5 +126,67 @@ describe("supervisor path safety & checksums", () => {
         assert.equal(shouldAutostartOnBoot({ autostart: true, status: "stopped" }), false);
         assert.equal(shouldAutostartOnBoot({ autostart: true, status: "error" }), false);
         assert.equal(shouldAutostartOnBoot({ autostart: false, status: "running" }), false);
+    });
+
+    it("merges PocketBase releases from ganigeorgiev.com and GitHub without leaking githubToken", async () => {
+        const { suffix } = getPlatformTarget();
+        const seenHeaders = [];
+        const mockFetch = async (url, opts = {}) => {
+            seenHeaders.push({ url, headers: opts.headers || {} });
+            if (url.startsWith("https://ganigeorgiev.com/")) {
+                return {
+                    ok: true,
+                    json: async () => ({
+                        items: [
+                            {
+                                id: "wj5ql8fugtzf3fm",
+                                collectionId: "pbc_953728200",
+                                tag: "v0.43.1",
+                                draft: false,
+                                prerelease: false,
+                                created: "2026-12-08 18:16:01.077Z",
+                                files: ["checksums.txt", `pocketbase_0.43.1_${suffix}`],
+                            },
+                        ],
+                    }),
+                };
+            }
+            if (url.startsWith("https://api.github.com/")) {
+                return {
+                    ok: true,
+                    json: async () => [
+                        {
+                            tag_name: "v0.39.10",
+                            draft: false,
+                            prerelease: false,
+                            published_at: "2026-09-01T00:00:00Z",
+                            html_url: "https://github.com/pocketbase/pocketbase/releases/tag/v0.39.10",
+                            assets: [
+                                { name: "checksums.txt", browser_download_url: "https://github.com/c.txt" },
+                                { name: `pocketbase_0.39.10_${suffix}`, browser_download_url: "https://github.com/pb.zip" },
+                            ],
+                        },
+                    ],
+                };
+            }
+            throw new Error(`Unexpected URL: ${url}`);
+        };
+
+        const vm = createVersionManager(
+            { versionsDir: path.join(os.tmpdir(), "pockethost-nonexistent-versions"), githubToken: "ghp_secret123" },
+            { fetch: mockFetch }
+        );
+        const result = await vm.listVersions(true);
+        assert.equal(result.latestVersion, "0.43.1");
+        assert.deepEqual(
+            result.versions.map((v) => v.version),
+            ["0.43.1", "0.39.10"]
+        );
+        assert.match(result.versions[0].releaseNotesUrl, /^https:\/\/ganigeorgiev\.com\/pocketbase\/pocketbase\/releases/);
+
+        const bugstageCall = seenHeaders.find((c) => c.url.startsWith("https://ganigeorgiev.com/"));
+        const githubCall = seenHeaders.find((c) => c.url.startsWith("https://api.github.com/"));
+        assert.equal(bugstageCall.headers.Authorization, undefined);
+        assert.equal(githubCall.headers.Authorization, "Bearer ghp_secret123");
     });
 });

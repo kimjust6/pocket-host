@@ -8,6 +8,10 @@ const { resolveSafeVersionPaths } = require("./config.js");
 const execFileAsync = promisify(execFile);
 
 const GITHUB_RELEASES_URL = "https://api.github.com/repos/pocketbase/pocketbase/releases?per_page=30";
+const BUGSTAGE_ORIGIN = "https://ganigeorgiev.com";
+const BUGSTAGE_RELEASES_URL =
+    `${BUGSTAGE_ORIGIN}/api/collections/releases/records` +
+    `?perPage=50&filter=${encodeURIComponent("(channel='txqvk9m38gdowv1' && draft=false)")}&sort=-semver`;
 const CACHE_TTL_MS = 15 * 60 * 1000;
 
 /**
@@ -63,7 +67,7 @@ function createVersionManager(config, deps = {}) {
     let releaseCache = { ts: 0, releases: [] };
     const inflightDownloads = new Map();
 
-    function buildHeaders() {
+    function buildGitHubHeaders() {
         const headers = {
             "User-Agent": "pocket-host-supervisor",
             Accept: "application/vnd.github+json",
@@ -74,21 +78,58 @@ function createVersionManager(config, deps = {}) {
         return headers;
     }
 
-    async function fetchRemoteReleases(force = false) {
-        const now = Date.now();
-        if (!force && releaseCache.releases.length > 0 && now - releaseCache.ts < CACHE_TTL_MS) {
-            return releaseCache.releases;
+    function buildGenericHeaders() {
+        return {
+            "User-Agent": "pocket-host-supervisor",
+            Accept: "application/json",
+        };
+    }
+
+    function buildHeadersForUrl(url) {
+        return String(url || "").startsWith("https://api.github.com/") || String(url || "").startsWith("https://github.com/")
+            ? buildGitHubHeaders()
+            : buildGenericHeaders();
+    }
+
+    async function fetchBugStageReleases(suffix) {
+        const res = await fetchImpl(BUGSTAGE_RELEASES_URL, { headers: buildGenericHeaders() });
+        if (!res.ok) {
+            const text = await res.text().catch(() => "");
+            throw new Error(`ganigeorgiev.com releases API returned ${res.status}: ${text.slice(0, 200)}`);
         }
 
-        const res = await fetchImpl(GITHUB_RELEASES_URL, { headers: buildHeaders() });
+        const data = await res.json();
+        const items = Array.isArray(data?.items) ? data.items : [];
+        return items
+            .filter((rel) => !rel.draft && !rel.prerelease && rel.tag)
+            .map((rel) => {
+                const version = String(rel.tag).replace(/^v/i, "");
+                const files = Array.isArray(rel.files) ? rel.files : [];
+                const zipName = files.find((f) => typeof f === "string" && f.endsWith(suffix)) || "";
+                const checksumName = files.find((f) => f === "checksums.txt") || "";
+                const fileBase = `${BUGSTAGE_ORIGIN}/api/files/${encodeURIComponent(rel.collectionId)}/${encodeURIComponent(rel.id)}`;
+                return {
+                    version,
+                    tagName: rel.tag,
+                    publishedAt: rel.created || "",
+                    releaseNotesUrl: `${BUGSTAGE_ORIGIN}/pocketbase/pocketbase/releases?expr=${encodeURIComponent(`tag="${rel.tag}"`)}`,
+                    assetName: zipName,
+                    downloadUrl: zipName ? `${fileBase}/${encodeURIComponent(zipName)}` : "",
+                    checksumUrl: checksumName ? `${fileBase}/${encodeURIComponent(checksumName)}` : "",
+                };
+            })
+            .filter((rel) => /^\d+\.\d+\.\d+$/.test(rel.version) && rel.downloadUrl);
+    }
+
+    async function fetchGitHubReleases(suffix) {
+        const res = await fetchImpl(GITHUB_RELEASES_URL, { headers: buildGitHubHeaders() });
         if (!res.ok) {
             const text = await res.text().catch(() => "");
             throw new Error(`GitHub releases API returned ${res.status}: ${text.slice(0, 200)}`);
         }
 
         const raw = await res.json();
-        const { suffix } = getPlatformTarget();
-        const releases = (Array.isArray(raw) ? raw : [])
+        return (Array.isArray(raw) ? raw : [])
             .filter((rel) => !rel.draft && !rel.prerelease && rel.tag_name)
             .map((rel) => {
                 const version = String(rel.tag_name).replace(/^v/i, "");
@@ -105,7 +146,47 @@ function createVersionManager(config, deps = {}) {
                     checksumUrl: checksumAsset?.browser_download_url || "",
                 };
             })
-            .filter((rel) => /^\d+\.\d+\.\d+/.test(rel.version) && rel.downloadUrl);
+            .filter((rel) => /^\d+\.\d+\.\d+$/.test(rel.version) && rel.downloadUrl);
+    }
+
+    async function fetchRemoteReleases(force = false) {
+        const now = Date.now();
+        if (!force && releaseCache.releases.length > 0 && now - releaseCache.ts < CACHE_TTL_MS) {
+            return releaseCache.releases;
+        }
+
+        const { suffix } = getPlatformTarget();
+        const [bugstageResult, githubResult] = await Promise.allSettled([
+            fetchBugStageReleases(suffix),
+            fetchGitHubReleases(suffix),
+        ]);
+
+        const merged = new Map();
+        const errors = [];
+
+        if (githubResult.status === "fulfilled") {
+            for (const rel of githubResult.value) {
+                merged.set(rel.version, rel);
+            }
+        } else {
+            errors.push(githubResult.reason?.message || String(githubResult.reason));
+        }
+
+        if (bugstageResult.status === "fulfilled") {
+            for (const rel of bugstageResult.value) {
+                merged.set(rel.version, rel);
+            }
+        } else {
+            errors.push(bugstageResult.reason?.message || String(bugstageResult.reason));
+        }
+
+        if (merged.size === 0 && errors.length === 2) {
+            throw new Error(errors.join(" | "));
+        }
+
+        const releases = Array.from(merged.values()).sort((a, b) =>
+            b.version.localeCompare(a.version, undefined, { numeric: true })
+        );
 
         releaseCache = { ts: now, releases };
         return releases;
@@ -211,7 +292,7 @@ function createVersionManager(config, deps = {}) {
                 throw new Error(`Release v${version} is missing checksums.txt; refusing unverified download.`);
             }
 
-            const checksumRes = await fetchImpl(rel.checksumUrl, { headers: buildHeaders() });
+            const checksumRes = await fetchImpl(rel.checksumUrl, { headers: buildHeadersForUrl(rel.checksumUrl) });
             if (!checksumRes.ok) {
                 throw new Error(`Failed to fetch checksums.txt for v${version} (HTTP ${checksumRes.status}).`);
             }
@@ -226,7 +307,7 @@ function createVersionManager(config, deps = {}) {
             const extractedBinPath = path.join(tmpDir, "pocketbase");
 
             try {
-                const zipRes = await fetchImpl(rel.downloadUrl, { headers: buildHeaders() });
+                const zipRes = await fetchImpl(rel.downloadUrl, { headers: buildHeadersForUrl(rel.downloadUrl) });
                 if (!zipRes.ok) {
                     throw new Error(`Failed to download ${rel.assetName} (HTTP ${zipRes.status}).`);
                 }
