@@ -3,25 +3,12 @@
 FROM node:22-bookworm-slim AS builder
 WORKDIR /app
 
-COPY package.json package-lock.json ./
-RUN npm install -g npm@12.2.3 && npm ci --ignore-scripts
-
-COPY vite.config.mjs tailwind.config.js postcss.config.mjs ./
-COPY src ./src
-COPY pb_public ./pb_public
-RUN npm run build
-
-FROM node:22-bookworm-slim AS runtime
-WORKDIR /app
-
 ARG PB_CONTROL_VERSION=0.0.1-alpha.15
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \
     unzip \
-    tar \
-    tini \
     && rm -rf /var/lib/apt/lists/*
 
 # Download and SHA-256 verify the control-panel PocketOne binary (includes PocketPages v1)
@@ -42,7 +29,32 @@ RUN set -eux; \
     rm -f /tmp/checksums.txt "/tmp/${zipName}"
 
 COPY package.json package-lock.json ./
-RUN npm install -g npm@12.2.3 && npm ci --omit=dev --ignore-scripts
+RUN npm ci --ignore-scripts
+
+COPY vite.config.mjs tailwind.config.js postcss.config.mjs ./
+COPY src ./src
+COPY pb_public ./pb_public
+RUN npm run build
+
+FROM node:22-alpine AS deps
+WORKDIR /app
+
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
+FROM node:22-alpine AS runtime
+WORKDIR /app
+
+RUN apk add --no-cache \
+    ca-certificates \
+    unzip \
+    tar \
+    tini \
+    && rm -rf /usr/local/lib/node_modules/npm /opt/yarn* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
+COPY --from=builder /usr/local/bin/pocketone /usr/local/bin/pocketone
+COPY --from=deps /app/node_modules ./node_modules
+COPY package.json ./
 
 COPY supervisor ./supervisor
 COPY pb_hooks ./pb_hooks
@@ -71,5 +83,5 @@ EXPOSE 8080 2222
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-ENTRYPOINT ["/usr/bin/tini", "--"]
+ENTRYPOINT ["tini", "--"]
 CMD ["node", "supervisor/index.js"]
