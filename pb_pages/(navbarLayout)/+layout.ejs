@@ -35,7 +35,7 @@
         <link rel="manifest" href="/site.webmanifest" />
 
         <%
-            const { buildLayoutContext } = require(`${__hooks}/pages/utils/routeHandlers.js`);
+            const { buildLayoutContext } = require(`${__hooks}/utils/routeHandlers.js`);
             const { viteAssets, appConfig } = buildLayoutContext(data);
         %>
         <% (viteAssets.styles || []).forEach(function(href) { %>

@@ -1,11 +1,10 @@
-const { SITE_NAME, SITE_DESCRIPTION, SITE_NAVIGATION } = require("./utils/constants.js");
-const { readEnv } = require("./utils/http.js");
+const { SITE_NAME, SITE_DESCRIPTION, SITE_NAVIGATION } = require(`${__hooks}/utils/constants.js`);
+const { readEnv } = require(`${__hooks}/utils/http.js`);
 
-/** @type {import('pocketpages').MiddlewareLoaderFunc} */
-module.exports = function (api) {
+module.exports = function (ctx, next) {
     let cookieValue = "dark";
     try {
-        const cookiesMap = api.request.cookies();
+        const cookiesMap = ctx.request?.cookies?.();
         if (cookiesMap && cookiesMap.theme) {
             const rawTheme = String(cookiesMap.theme.value || cookiesMap.theme || "").trim();
             if (rawTheme === "dark" || rawTheme === "nord") {
@@ -16,8 +15,10 @@ module.exports = function (api) {
 
     let pathname = "/";
     try {
-        if (api.request?.url?.pathname) {
-            pathname = api.request.url.pathname;
+        if (ctx.request?.url?.pathname) {
+            pathname = ctx.request.url.pathname;
+        } else if (ctx.request?.url?.path) {
+            pathname = ctx.request.url.path;
         }
     } catch (_) {}
 
@@ -26,13 +27,20 @@ module.exports = function (api) {
     const devWs = isViteDev ? " ws://localhost:5173" : "";
 
     try {
-        if (api.response?.header) {
+        const res = ctx.res || ctx.response;
+        const setHeader =
+            typeof res?.header === "function"
+                ? (k, v) => res.header(k, v)
+                : typeof res?.setHeader === "function"
+                  ? (k, v) => res.setHeader(k, v)
+                  : null;
+        if (setHeader) {
             if (!pathname.startsWith("/api/")) {
-                api.response.header("Cache-Control", "no-cache, private, must-revalidate");
-                api.response.header("Vary", "Cookie");
+                setHeader("Cache-Control", "no-cache, private, must-revalidate");
+                setHeader("Vary", "Cookie");
             }
-            api.response.header("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-            api.response.header(
+            setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+            setHeader(
                 "Content-Security-Policy",
                 [
                     "default-src 'self'",
@@ -50,11 +58,11 @@ module.exports = function (api) {
         }
     } catch (_) {}
 
-    return {
-        currentPath: pathname,
-        siteName: SITE_NAME,
-        siteDescription: SITE_DESCRIPTION,
-        theme: cookieValue,
-        navigation: SITE_NAVIGATION,
-    };
+    ctx.data.currentPath = pathname;
+    ctx.data.siteName = SITE_NAME;
+    ctx.data.siteDescription = SITE_DESCRIPTION;
+    ctx.data.theme = cookieValue;
+    ctx.data.navigation = SITE_NAVIGATION;
+
+    return next();
 };

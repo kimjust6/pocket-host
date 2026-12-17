@@ -224,6 +224,7 @@ function createProcessManager(config, versionManager) {
             `--hooksDir=${path.join(config.projectRoot, "pb_hooks")}`,
             `--migrationsDir=${path.join(config.projectRoot, "pb_migrations")}`,
             `--publicDir=${path.join(config.projectRoot, "pb_public")}`,
+            `--pagesDir=${path.join(config.projectRoot, "pb_pages")}`,
             `--http=127.0.0.1:${config.controlPort}`,
         ];
         if (config.viteDev) {

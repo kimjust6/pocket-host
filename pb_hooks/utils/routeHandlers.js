@@ -32,7 +32,7 @@ function getViteAssets() {
         } else {
             const fs = require("node:fs");
             const path = require("node:path");
-            for (const rel of ["../../../pb_public/assets/manifest.json", "../../../pb_public/assets/.vite/manifest.json"]) {
+            for (const rel of ["../../pb_public/assets/manifest.json", "../../pb_public/assets/.vite/manifest.json"]) {
                 const manifestPath = path.resolve(__dirname, rel);
                 if (fs.existsSync(manifestPath)) {
                     raw = fs.readFileSync(manifestPath, "utf8");

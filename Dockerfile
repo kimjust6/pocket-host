@@ -14,7 +14,7 @@ RUN npm run build
 FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 
-ARG PB_CONTROL_VERSION=0.39.10
+ARG PB_CONTROL_VERSION=0.0.1-alpha.15
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -24,7 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     tini \
     && rm -rf /var/lib/apt/lists/*
 
-# Download and SHA-256 verify the control-panel PocketBase binary
+# Download and SHA-256 verify the control-panel PocketOne binary (includes PocketPages v1)
 RUN set -eux; \
     dpkgArch="$(dpkg --print-architecture)"; \
     case "$dpkgArch" in \
@@ -32,13 +32,13 @@ RUN set -eux; \
         arm64) pbArch="arm64" ;; \
         *) echo "Unsupported architecture: $dpkgArch" >&2; exit 1 ;; \
     esac; \
-    zipName="pocketbase_${PB_CONTROL_VERSION}_linux_${pbArch}.zip"; \
-    baseUrl="https://github.com/pocketbase/pocketbase/releases/download/v${PB_CONTROL_VERSION}"; \
+    zipName="pocketone_${PB_CONTROL_VERSION}_linux_${pbArch}.zip"; \
+    baseUrl="https://github.com/pocketonehq/pocketone/releases/download/v${PB_CONTROL_VERSION}"; \
     curl -fsSL "${baseUrl}/checksums.txt" -o /tmp/checksums.txt; \
     curl -fsSL "${baseUrl}/${zipName}" -o "/tmp/${zipName}"; \
     grep " ${zipName}\$" /tmp/checksums.txt | (cd /tmp && sha256sum -c -); \
-    unzip -p "/tmp/${zipName}" pocketbase > /usr/local/bin/pocketbase; \
-    chmod 0755 /usr/local/bin/pocketbase; \
+    unzip -p "/tmp/${zipName}" pocketone > /usr/local/bin/pocketone; \
+    chmod 0755 /usr/local/bin/pocketone; \
     rm -f /tmp/checksums.txt "/tmp/${zipName}"
 
 COPY package.json package-lock.json ./
@@ -47,6 +47,7 @@ RUN npm ci --omit=dev
 COPY supervisor ./supervisor
 COPY pb_hooks ./pb_hooks
 COPY pb_migrations ./pb_migrations
+COPY pb_pages ./pb_pages
 COPY --from=builder /app/pb_public ./pb_public
 
 ENV NODE_ENV=production \
@@ -60,7 +61,7 @@ ENV NODE_ENV=production \
     INSTANCE_PORT_END=18999 \
     ROUTING_MODE=port \
     AUTO_UPDATE_INTERVAL_HOURS=12 \
-    CONTROL_PB_BIN=/usr/local/bin/pocketbase
+    CONTROL_PB_BIN=/usr/local/bin/pocketone
 
 RUN mkdir -p /data
 VOLUME ["/data"]

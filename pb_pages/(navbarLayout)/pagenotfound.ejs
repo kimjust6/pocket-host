@@ -1,5 +1,7 @@
 <script server>
-    api.status = 404;
+    if (typeof ctx !== 'undefined' && ctx.res && typeof ctx.res.status === 'function') {
+        ctx.res.status(404);
+    }
     data.pageTitle = '404 - Page Not Found | PocketHost';
     data.initialRouteData = { type: 'not-found', found: false };
 </script>

@@ -8,7 +8,7 @@ const {
     DEFAULT_SUPERVISOR_PORT,
     DEFAULT_INSTANCE_PORT_START,
     DEFAULT_INSTANCE_PORT_END,
-} = require("../pb_hooks/pages/utils/constants.js");
+} = require("../pb_hooks/utils/constants.js");
 
 /**
  * Detect the host's primary non-internal IPv4 LAN address (e.g. 192.168.x.x).
@@ -76,7 +76,7 @@ function loadConfig(env = process.env) {
         autoUpdateIntervalHours: Math.max(0, Number(env.AUTO_UPDATE_INTERVAL_HOURS ?? 6) || 0),
         adminEmail: String(env.ADMIN_EMAIL || "").trim(),
         adminPassword: String(env.ADMIN_PASSWORD || ""),
-        controlPocketBaseBin: String(env.CONTROL_PB_BIN || "pocketbase").trim(),
+        controlPocketBaseBin: String(env.CONTROL_PB_BIN || "pocketone").trim(),
         supervisorToken: env.SUPERVISOR_TOKEN,
         viteDev: env.VITE_DEV === "true",
     };

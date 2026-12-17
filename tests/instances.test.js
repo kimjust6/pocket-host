@@ -10,9 +10,9 @@ const {
     parseEnvVarsField,
     allocateNextPort,
     mergeRuntimeState,
-} = require("../pb_hooks/pages/utils/instances.js");
-const { constantTimeEqual } = require("../pb_hooks/pages/utils/http.js");
-const { callSupervisor } = require("../pb_hooks/pages/utils/supervisorClient.js");
+} = require("../pb_hooks/utils/instances.js");
+const { constantTimeEqual } = require("../pb_hooks/utils/http.js");
+const { callSupervisor } = require("../pb_hooks/utils/supervisorClient.js");
 
 describe("instance validation & allocation helpers", () => {
     it("slugifies display names cleanly", () => {

@@ -1,4 +1,4 @@
-const ICON_DEFS = require("../../../pb_public/icons/icons.json");
+const ICON_DEFS = require("../../pb_public/icons/icons.json");
 
 function escapeAttr(val) {
     return String(val)

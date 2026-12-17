@@ -20,8 +20,8 @@ routerUse((e) => {
 
 // Public setup status check (does not expose instance data)
 routerAdd("GET", "/api/host/setup/status", (e) => {
-    const { hasAnySuperuser } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { getRoutingMeta } = require(`${__hooks}/pages/utils/http.js`);
+    const { hasAnySuperuser } = require(`${__hooks}/utils/pocket.js`);
+    const { getRoutingMeta } = require(`${__hooks}/utils/http.js`);
     const { baseDomain, routingMode } = getRoutingMeta();
     return e.json(200, {
         needsSetup: !hasAnySuperuser(),
@@ -32,8 +32,8 @@ routerAdd("GET", "/api/host/setup/status", (e) => {
 
 // One-time initial superuser creation (disabled permanently once any superuser exists)
 routerAdd("POST", "/api/host/setup", (e) => {
-    const { hasAnySuperuser, createInitialSuperuser, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { readJsonBody } = require(`${__hooks}/pages/utils/http.js`);
+    const { hasAnySuperuser, createInitialSuperuser, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
+    const { readJsonBody } = require(`${__hooks}/utils/http.js`);
 
     if (hasAnySuperuser()) {
         return e.json(403, { error: "Setup is already complete." });
@@ -62,22 +62,22 @@ routerAdd("POST", "/api/host/setup", (e) => {
 
 // Internal bootstrap endpoint used by the Supervisor on startup
 routerAdd("GET", "/api/host/internal/bootstrap", (e) => {
-    const { isSupervisorAuthorized } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSupervisorAuthorized } = require(`${__hooks}/utils/http.js`);
     if (!isSupervisorAuthorized(e)) {
         return e.json(401, { error: "Unauthorized: invalid supervisor token." });
     }
-    const { listInstanceRecords } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { listInstanceRecords } = require(`${__hooks}/utils/pocket.js`);
     return e.json(200, { instances: listInstanceRecords() });
 });
 
 // Internal status/version sync callback from the Supervisor
 routerAdd("POST", "/api/host/internal/instances/{slug}/sync", (e) => {
-    const { isSupervisorAuthorized, readJsonBody } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSupervisorAuthorized, readJsonBody } = require(`${__hooks}/utils/http.js`);
     if (!isSupervisorAuthorized(e)) {
         return e.json(401, { error: "Unauthorized: invalid supervisor token." });
     }
 
-    const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
     const slug = e.request.pathValue("slug");
     const record = findInstanceBySlug(slug);
     if (!record) {
@@ -101,14 +101,14 @@ routerAdd("POST", "/api/host/internal/instances/{slug}/sync", (e) => {
 
 // List all instances merged with live Supervisor runtime state
 routerAdd("GET", "/api/host/instances", (e) => {
-    const { isSuperuserRequest, getRoutingMeta } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, getRoutingMeta } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
 
-    const { listInstanceRecords } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { mergeRuntimeState } = require(`${__hooks}/pages/utils/instances.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { listInstanceRecords } = require(`${__hooks}/utils/pocket.js`);
+    const { mergeRuntimeState } = require(`${__hooks}/utils/instances.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
 
     const records = listInstanceRecords();
     const supRes = callSupervisor("GET", "/internal/instances", null, 10);
@@ -125,7 +125,7 @@ routerAdd("GET", "/api/host/instances", (e) => {
 
 // Create a new PocketBase instance
 routerAdd("POST", "/api/host/instances", (e) => {
-    const { isSuperuserRequest, readJsonBody, getRoutingMeta, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, readJsonBody, getRoutingMeta, getActorEmail } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
@@ -137,7 +137,7 @@ routerAdd("POST", "/api/host/instances", (e) => {
         updateInstanceRecord,
         deleteInstanceRecord,
         recordAuditLog,
-    } = require(`${__hooks}/pages/utils/pocket.js`);
+    } = require(`${__hooks}/utils/pocket.js`);
     const {
         slugifyName,
         validateSlug,
@@ -145,8 +145,8 @@ routerAdd("POST", "/api/host/instances", (e) => {
         validateEnvVars,
         serializeInstanceRecord,
         mergeRuntimeState,
-    } = require(`${__hooks}/pages/utils/instances.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    } = require(`${__hooks}/utils/instances.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
 
     const body = readJsonBody(e);
     const name = String(body.name || "").trim();
@@ -254,20 +254,20 @@ routerAdd("POST", "/api/host/instances", (e) => {
 
 // Update instance settings (name, versionMode, pinnedVersion, autostart)
 routerAdd("PATCH", "/api/host/instances/{slug}", (e) => {
-    const { isSuperuserRequest, readJsonBody, getRoutingMeta, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, readJsonBody, getRoutingMeta, getActorEmail } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
 
-    const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
     const {
         validateVersionSelection,
         validateEnvVars,
         parseEnvVarsField,
         serializeInstanceRecord,
         mergeRuntimeState,
-    } = require(`${__hooks}/pages/utils/instances.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    } = require(`${__hooks}/utils/instances.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
 
     const slug = e.request.pathValue("slug");
     const record = findInstanceBySlug(slug);
@@ -347,7 +347,7 @@ routerAdd("PATCH", "/api/host/instances/{slug}", (e) => {
 
 // Lifecycle actions: start, stop, restart
 routerAdd("POST", "/api/host/instances/{slug}/{action}", (e) => {
-    const { isSuperuserRequest, getRoutingMeta, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, getRoutingMeta, getActorEmail } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
@@ -355,8 +355,8 @@ routerAdd("POST", "/api/host/instances/{slug}/{action}", (e) => {
     const action = e.request.pathValue("action");
     if (action !== "start" && action !== "stop" && action !== "restart") {
         if (action === "backup") {
-            const { findInstanceBySlug, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
-            const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+            const { findInstanceBySlug, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
+            const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
             const slug = e.request.pathValue("slug");
             if (!findInstanceBySlug(slug)) {
                 return e.json(404, { error: "Instance not found." });
@@ -371,9 +371,9 @@ routerAdd("POST", "/api/host/instances/{slug}/{action}", (e) => {
         return e.json(404, { error: "Unknown instance action." });
     }
 
-    const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { parseEnvVarsField, serializeInstanceRecord, mergeRuntimeState } = require(`${__hooks}/pages/utils/instances.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
+    const { parseEnvVarsField, serializeInstanceRecord, mergeRuntimeState } = require(`${__hooks}/utils/instances.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
 
     const slug = e.request.pathValue("slug");
     const record = findInstanceBySlug(slug);
@@ -420,13 +420,13 @@ routerAdd("POST", "/api/host/instances/{slug}/{action}", (e) => {
 
 // Fetch buffered instance logs (used when connecting directly to CONTROL_PORT instead of supervisor SSE proxy)
 routerAdd("GET", "/api/host/instances/{slug}/logs", (e) => {
-    const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
 
-    const { findInstanceBySlug } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { findInstanceBySlug } = require(`${__hooks}/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
 
     const slug = e.request.pathValue("slug");
     const record = findInstanceBySlug(slug);
@@ -447,13 +447,13 @@ routerAdd("GET", "/api/host/instances/{slug}/logs", (e) => {
 
 // Delete an instance (and optionally remove its subfolder directory)
 routerAdd("DELETE", "/api/host/instances/{slug}", (e) => {
-    const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
 
-    const { findInstanceBySlug, deleteInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { findInstanceBySlug, deleteInstanceRecord, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
 
     const slug = e.request.pathValue("slug");
     const record = findInstanceBySlug(slug);
@@ -484,11 +484,11 @@ routerAdd("DELETE", "/api/host/instances/{slug}", (e) => {
 
 // Version catalog & cache management
 routerAdd("GET", "/api/host/versions", (e) => {
-    const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
     const supRes = callSupervisor("GET", "/internal/versions", null, 20);
     if (!supRes.ok) {
         return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to fetch versions." });
@@ -497,11 +497,11 @@ routerAdd("GET", "/api/host/versions", (e) => {
 });
 
 routerAdd("POST", "/api/host/versions/refresh", (e) => {
-    const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
     const supRes = callSupervisor("POST", "/internal/versions/refresh", {}, 30);
     if (!supRes.ok) {
         return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to refresh releases." });
@@ -510,13 +510,13 @@ routerAdd("POST", "/api/host/versions/refresh", (e) => {
 });
 
 routerAdd("POST", "/api/host/versions/download", (e) => {
-    const { isSuperuserRequest, readJsonBody, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, readJsonBody, getActorEmail } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    const { validateSemver } = require(`${__hooks}/pages/utils/instances.js`);
-    const { recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { validateSemver } = require(`${__hooks}/utils/instances.js`);
+    const { recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
 
     const body = readJsonBody(e);
     const verCheck = validateSemver(body.version);
@@ -533,13 +533,13 @@ routerAdd("POST", "/api/host/versions/download", (e) => {
 });
 
 routerAdd("DELETE", "/api/host/versions/{version}", (e) => {
-    const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    const { validateSemver } = require(`${__hooks}/pages/utils/instances.js`);
-    const { listInstanceRecords, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { validateSemver } = require(`${__hooks}/utils/instances.js`);
+    const { listInstanceRecords, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
 
     const verCheck = validateSemver(e.request.pathValue("version"));
     if (!verCheck.valid) {
@@ -563,12 +563,12 @@ routerAdd("DELETE", "/api/host/versions/{version}", (e) => {
 
 // Rolling upgrade for all instances configured with versionMode = "latest"
 routerAdd("POST", "/api/host/versions/upgrade-latest", (e) => {
-    const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    const { listInstanceRecords, findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { listInstanceRecords, findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
 
     const latestInstances = listInstanceRecords().filter((i) => i.versionMode === "latest");
     const supRes = callSupervisor("POST", "/internal/versions/upgrade-latest", { instances: latestInstances }, 300);
@@ -599,11 +599,11 @@ routerAdd("POST", "/api/host/versions/upgrade-latest", (e) => {
 
 // Recent operator/supervisor audit logs
 routerAdd("GET", "/api/host/audit", (e) => {
-    const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    const { listAuditLogs } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { listAuditLogs } = require(`${__hooks}/utils/pocket.js`);
     let limit = 50;
     try {
         const q = Number(e.requestInfo()?.query?.limit);
@@ -614,11 +614,11 @@ routerAdd("GET", "/api/host/audit", (e) => {
 
 // Nginx Proxy Manager (NPM) integration endpoints
 routerAdd("GET", "/api/host/npm/config", (e) => {
-    const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    const { getNpmSettings } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { getNpmSettings } = require(`${__hooks}/utils/pocket.js`);
     const cfg = getNpmSettings();
     return e.json(200, {
         url: cfg.url,
@@ -630,11 +630,11 @@ routerAdd("GET", "/api/host/npm/config", (e) => {
 });
 
 routerAdd("PUT", "/api/host/npm/config", (e) => {
-    const { isSuperuserRequest, readJsonBody, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, readJsonBody, getActorEmail } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    const { saveNpmSettings, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { saveNpmSettings, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
     const body = readJsonBody(e);
     const url = String(body.url || "").trim();
     if (url && !/^https?:\/\/.+/i.test(url)) {
@@ -653,12 +653,12 @@ routerAdd("PUT", "/api/host/npm/config", (e) => {
 });
 
 routerAdd("POST", "/api/host/npm/test", (e) => {
-    const { isSuperuserRequest, readJsonBody } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, readJsonBody } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    const { getNpmSettings } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { getNpmSettings } = require(`${__hooks}/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
     const saved = getNpmSettings();
     const body = readJsonBody(e);
 
@@ -679,12 +679,12 @@ routerAdd("POST", "/api/host/npm/test", (e) => {
 });
 
 routerAdd("GET", "/api/host/npm/proxy-hosts", (e) => {
-    const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    const { getNpmSettings } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { getNpmSettings } = require(`${__hooks}/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
     const cfg = getNpmSettings();
     if (!cfg.url || !cfg.identity || !cfg.secret) {
         return e.json(400, { error: "Nginx Proxy Manager is not configured yet." });
@@ -698,12 +698,12 @@ routerAdd("GET", "/api/host/npm/proxy-hosts", (e) => {
 });
 
 routerAdd("POST", "/api/host/npm/proxy-hosts", (e) => {
-    const { isSuperuserRequest, readJsonBody, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, readJsonBody, getActorEmail } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    const { getNpmSettings, findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { getNpmSettings, findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
     const cfg = getNpmSettings();
     if (!cfg.url || !cfg.identity || !cfg.secret) {
         return e.json(400, { error: "Nginx Proxy Manager is not configured yet." });
@@ -742,12 +742,12 @@ routerAdd("POST", "/api/host/npm/proxy-hosts", (e) => {
 });
 
 routerAdd("PUT", "/api/host/npm/proxy-hosts/{id}", (e) => {
-    const { isSuperuserRequest, readJsonBody, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, readJsonBody, getActorEmail } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    const { getNpmSettings, findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { getNpmSettings, findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
     const cfg = getNpmSettings();
     if (!cfg.url || !cfg.identity || !cfg.secret) {
         return e.json(400, { error: "Nginx Proxy Manager is not configured yet." });
@@ -791,12 +791,12 @@ routerAdd("PUT", "/api/host/npm/proxy-hosts/{id}", (e) => {
 });
 
 routerAdd("DELETE", "/api/host/npm/proxy-hosts/{id}", (e) => {
-    const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
-    const { getNpmSettings, listInstanceRecords, findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
-    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const { getNpmSettings, listInstanceRecords, findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
     const cfg = getNpmSettings();
     if (!cfg.url || !cfg.identity || !cfg.secret) {
         return e.json(400, { error: "Nginx Proxy Manager is not configured yet." });

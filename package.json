@@ -1,7 +1,7 @@
 {
   "name": "pocket-host",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.4",
   "license": "SEE LICENSE IN LICENSE",
   "description": "Self-hosted, Dockerized multi-instance PocketBase manager built with PocketPages, Vue 3, and a Node.js supervisor.",
   "bin": {
@@ -15,7 +15,7 @@
     "push": "node scripts/push.js",
     "publish": "node scripts/publish-cli.js",
     "typegen": "node scripts/typegen.mjs",
-    "check": "node -c pb_hooks/main.pb.js && node -c pb_hooks/pages/+middleware.js && for f in pb_hooks/pages/utils/*.js supervisor/*.js scripts/*.js packages/cli/bin/*.js packages/cli/src/*.js packages/cli/src/commands/*.js; do node -c \"$f\" || exit 1; done",
+    "check": "node -c pb_hooks/main.pb.js && node -c pb_pages/+middleware.js && for f in pb_hooks/utils/*.js supervisor/*.js scripts/*.js packages/cli/bin/*.js packages/cli/src/*.js packages/cli/src/commands/*.js; do node -c \"$f\" || exit 1; done",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test tests/*.test.js && vitest run"
@@ -28,7 +28,7 @@
     "concurrently": "^9.2.1",
     "daisyui": "^4.12.23",
     "dotenv": "^17.2.3",
-    "jsdom": "^25.0.1",
+    "jsdom": "^31.3.0",
     "prettier": "^3.6.2",
     "prettier-plugin-ejs": "^1.0.3",
     "prettier-plugin-tailwindcss": "^0.6.14",
@@ -40,8 +40,6 @@
   "dependencies": {
     "pinia": "^2.3.1",
     "pocketbase": "^0.26.6",
-    "pocketpages": ">=0.22.3",
-    "pocketpages-plugin-js-sdk": "^0.2.0",
     "ssh2": "^1.17.0",
     "ssh2-sftp-client": "^13.0.1",
     "vue-router": "^4.6.5"
