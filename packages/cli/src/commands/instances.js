@@ -183,17 +183,19 @@ async function cmdSecrets(argv) {
         throw new Error(`Instance "${slug}" not found.`);
     }
 
-    const currentEnv = Array.isArray(instance.envVars)
-        ? [...instance.envVars]
-        : Object.entries(instance.envVars || {}).map(([key, value]) => ({ key, value }));
+    const currentEnv =
+        instance.envVars && typeof instance.envVars === "object" && !Array.isArray(instance.envVars)
+            ? { ...instance.envVars }
+            : {};
 
     if (sub === "list" || sub === "ls") {
-        if (currentEnv.length === 0) {
+        const entries = Object.entries(currentEnv);
+        if (entries.length === 0) {
             console.log(`No secrets/env vars configured for "${slug}".`);
             return;
         }
-        for (const entry of currentEnv) {
-            console.log(`${entry.key}=${entry.value}`);
+        for (const [key, value] of entries) {
+            console.log(`${key}=${value}`);
         }
         return;
     }
@@ -206,10 +208,9 @@ async function cmdSecrets(argv) {
         const value = eq === -1 ? (rest[2] ?? "") : pair.slice(eq + 1);
         if (!key) throw new Error("Secret key cannot be empty.");
 
-        const filtered = currentEnv.filter((e) => e.key !== key);
-        filtered.push({ key, value });
+        const nextEnv = { ...currentEnv, [key]: String(value) };
         await apiRequest(conn, "PATCH", `/api/host/instances/${encodeURIComponent(slug)}`, {
-            envVars: filtered,
+            envVars: nextEnv,
         });
         console.log(`Set ${key} on "${slug}".`);
         return;
@@ -218,9 +219,10 @@ async function cmdSecrets(argv) {
     if (sub === "rm" || sub === "delete" || sub === "unset") {
         const key = (rest[1] || "").trim();
         if (!key) throw new Error("Usage: mlt-cli secrets rm <KEY> [--slug <slug>]");
-        const filtered = currentEnv.filter((e) => e.key !== key);
+        const nextEnv = { ...currentEnv };
+        delete nextEnv[key];
         await apiRequest(conn, "PATCH", `/api/host/instances/${encodeURIComponent(slug)}`, {
-            envVars: filtered,
+            envVars: nextEnv,
         });
         console.log(`Removed ${key} from "${slug}".`);
         return;
