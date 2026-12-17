@@ -11,6 +11,7 @@
     "dev": "concurrently \"VITE_DEV=true vite\" \"VITE_DEV=true node supervisor/index.js\"",
     "start": "node supervisor/index.js",
     "build": "vite build",
+    "docker:push": "node scripts/docker-push.js",
     "push": "node scripts/push.js",
     "publish": "node scripts/publish-cli.js",
     "typegen": "node scripts/typegen.mjs",
