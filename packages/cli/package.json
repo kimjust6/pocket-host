@@ -1,0 +1,31 @@
+{
+  "name": "@mletemps/pocket-cli",
+  "version": "0.0.1",
+  "license": "SEE LICENSE IN LICENSE",
+  "description": "CLI to build, stage, and push PocketPages projects to PocketHost via SFTP.",
+  "bin": {
+    "mlt-cli": "bin/mlt-cli.js"
+  },
+  "main": "src/push.js",
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "pocketbase",
+    "pocketpages",
+    "pocket-host",
+    "sftp",
+    "deploy",
+    "cli"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "dotenv": "^17.2.3",
+    "ssh2-sftp-client": "^13.0.1"
+  }
+}

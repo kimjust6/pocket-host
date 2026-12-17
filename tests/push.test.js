@@ -1,14 +1,26 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
 const { parseArgs, stagePocketPagesBundle } = require("../scripts/push.js");
+const cliPkg = require("../packages/cli/package.json");
 
-describe("pocket-host-push CLI", () => {
-    it("parses CLI flags cleanly", () => {
+describe("mlt-cli / pocket-host-push CLI", () => {
+    it("exposes mlt-cli package metadata and help output", () => {
+        assert.equal(cliPkg.name, "@mletemps/pocket-cli");
+        assert.equal(cliPkg.bin["mlt-cli"], "bin/mlt-cli.js");
+        const out = execFileSync(process.execPath, [path.resolve("packages/cli/bin/mlt-cli.js"), "--help"], {
+            encoding: "utf8",
+        });
+        assert.match(out, /Usage: mlt-cli push --slug <instance-slug>/);
+    });
+
+    it("parses CLI flags cleanly with or without push subcommand", () => {
         const opts = parseArgs([
+            "push",
             "--slug",
             "My-App",
             "--dir",

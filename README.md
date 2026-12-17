@@ -140,11 +140,14 @@ npm test        # Run Node unit tests (tests/*.test.js) and Vitest store tests
 
 PocketHost runs an embedded SFTP server on `SFTP_PORT` (default `2222`) jailed to `/data/instances/`. Each instance `<slug>` appears at `/<slug>/`, and writes inside `pb_data/` are blocked by default so live SQLite databases cannot be corrupted by an upload.
 
-You can connect with any SFTP client using your control-panel superuser email/password (or `SFTP_USER`/`SFTP_PASS`, or SSH public keys in `/data/control/authorized_keys`), or use the included push CLI:
+You can connect with any SFTP client using your control-panel superuser email/password (or `SFTP_USER`/`SFTP_PASS`, or SSH public keys in `/data/control/authorized_keys`), or use the standalone **`@mletemps/pocket-cli`** npm package (binary: `mlt-cli`) in [packages/cli/](packages/cli/):
 
 ```bash
-npm run push -- \
-  --dir /path/to/your-pocketpages-project \
+# Install globally from npm (or locally via ./packages/cli):
+npm install -g @mletemps/pocket-cli
+
+# Push from any PocketPages project directory:
+mlt-cli push \
   --slug my-app \
   --host your-portainer-host \
   --port 2222 \
@@ -154,9 +157,19 @@ npm run push -- \
   --restart
 ```
 
-What `scripts/push.js` (`pocket-host-push`) does:
+Or run one-off without installing globally:
+
+```bash
+npx @mletemps/pocket-cli push --slug my-app --host your-portainer-host --user admin@pockethost.local --password "your-password" --clean --restart
+```
+
+*(You can also run `npm run push -- --dir /path/to/project ...` directly from this repository. See [packages/cli/README.md](packages/cli/README.md) for all flags and `POCKETHOST_*` environment variables.)*
+
+What `mlt-cli push` ([packages/cli/src/push.js](packages/cli/src/push.js)) does:
 1. Runs `npm run build` in the target project (unless `--skip-build` is passed).
-2. Stages `pb_hooks/`, `pb_migrations/` (excluding local `*.db*`), `pb_public/`, `package.json`, and `package-lock.json`.
-3. Installs **production-only** `node_modules` (`npm ci --omit=dev --ignore-scripts`, falling back to copying local `node_modules` if offline) so dev tools like Vite/Vitest are not uploaded.
-4. Uploads the bundle to `/<slug>/` over SFTP (with `--clean` optionally pruning old `pb_hooks/`, `pb_public/`, `pb_migrations/`, and `node_modules/` without touching `pb_data/` or `backups/`).
+2. Stages `pb_hooks/`, `pb_migrations/` (excluding local `*.db*`), `pb_public/`, `package.json`, and `package-lock.json` (plus `.env` when `--include-env` is passed).
+3. Installs **production-only** `node_modules` (`npm ci --omit=dev --ignore-scripts`, falling back to copying local `node_modules` if offline) so dev tools like Vite/Vitest are not uploaded (unless `--skip-deps` is passed).
+4. Uploads the bundle to `/<slug>/` over SFTP (with `--clean` optionally pruning old `pb_hooks/`, `pb_public/`, `pb_migrations/`, and `node_modules/` without touching `pb_data/` or `backups/`). Use `--dry-run` to build and stage locally without uploading.
 5. Optionally restarts the instance via `/api/host/instances/<slug>/restart` when `--restart` is set.
+
+To publish a new version of `@mletemps/pocket-cli` from this repository, set `NPM_AUTH_TOKEN` in `.env` (or log in with `npm login`) and run `npm run publish`.
