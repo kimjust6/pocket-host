@@ -54,6 +54,11 @@ describe("supervisor path safety & checksums", () => {
             kind: "control",
             unavailable: false,
         });
+        assert.deepEqual(resolveProxyTarget("pocket.pb.example.com", config, mockPm), {
+            targetPort: 8090,
+            kind: "control",
+            unavailable: false,
+        });
         assert.deepEqual(resolveProxyTarget("notes.pb.example.com:8080", config, mockPm), {
             targetPort: 18001,
             kind: "instance",

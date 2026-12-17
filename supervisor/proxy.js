@@ -1,6 +1,22 @@
 const http = require("node:http");
 const net = require("node:net");
 
+const DEFAULT_CONTROL_SUBDOMAINS = new Set(["host", "www", "pocket"]);
+
+function getControlSubdomains(config) {
+    if (Array.isArray(config?.controlSubdomains) && config.controlSubdomains.length > 0) {
+        return new Set(config.controlSubdomains.map((s) => String(s || "").trim().toLowerCase()).filter(Boolean));
+    }
+    if (typeof process.env.CONTROL_SUBDOMAINS === "string" && process.env.CONTROL_SUBDOMAINS.trim()) {
+        return new Set(
+            process.env.CONTROL_SUBDOMAINS.split(",")
+                .map((s) => s.trim().toLowerCase())
+                .filter(Boolean)
+        );
+    }
+    return DEFAULT_CONTROL_SUBDOMAINS;
+}
+
 /**
  * Resolve target `{ host, port }` for an incoming HTTP/WS request based on Host header and `BASE_DOMAIN`.
  * @param {string} hostHeader
@@ -17,7 +33,8 @@ function resolveProxyTarget(hostHeader, config, processManager) {
         const suffix = `.${config.baseDomain}`;
         if (hostname.endsWith(suffix)) {
             const sub = hostname.slice(0, -suffix.length);
-            if (sub && sub !== "host" && sub !== "www") {
+            const controlSubs = getControlSubdomains(config);
+            if (sub && !controlSubs.has(sub)) {
                 const snap = processManager.getRuntimeSnapshot(sub);
                 if (!snap || snap.status !== "running" || !snap.port) {
                     return { targetPort: 0, kind: "instance", slug: sub, unavailable: true };
