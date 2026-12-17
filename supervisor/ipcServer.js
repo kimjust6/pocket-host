@@ -2,6 +2,7 @@ const http = require("node:http");
 const crypto = require("node:crypto");
 const { createNpmClient } = require("./npmClient.js");
 const { createDockerUpdater } = require("./dockerUpdater.js");
+const { MAX_CRASH_RETRIES_LIMIT } = require("../pb_hooks/utils/constants.js");
 
 const npmClient = createNpmClient();
 
@@ -184,6 +185,24 @@ function startIpcServer(config, processManager, versionManager) {
                 const version = decodeURIComponent(verMatch[1]);
                 const result = versionManager.deleteCachedVersion(version);
                 return sendJson(res, 200, result);
+            }
+
+            if (method === "GET" && pathname === "/internal/settings") {
+                return sendJson(res, 200, {
+                    settings: { maxCrashRetries: processManager.getMaxCrashRetries() },
+                });
+            }
+
+            if (method === "PUT" && pathname === "/internal/settings") {
+                const body = await readJson(req);
+                const parsed = Number(body.maxCrashRetries);
+                if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 0 || parsed > MAX_CRASH_RETRIES_LIMIT) {
+                    return sendJson(res, 400, {
+                        error: `maxCrashRetries must be an integer between 0 and ${MAX_CRASH_RETRIES_LIMIT}.`,
+                    });
+                }
+                const maxCrashRetries = processManager.setMaxCrashRetries(parsed);
+                return sendJson(res, 200, { settings: { maxCrashRetries } });
             }
 
             if (method === "GET" && pathname === "/internal/docker/check") {

@@ -304,4 +304,155 @@ describe("supervisor path safety & checksums", () => {
             fs.rmSync(tmpRoot, { recursive: true, force: true });
         }
     });
+
+    it("retries a crashed instance up to maxCrashRetries and recovers when healthy", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pockethost-retry-ok-"));
+        const net = require("node:net");
+        const getFreePort = () =>
+            new Promise((resolve, reject) => {
+                const srv = net.createServer();
+                srv.listen(0, "127.0.0.1", () => {
+                    const { port } = srv.address();
+                    srv.close(() => resolve(port));
+                });
+                srv.on("error", reject);
+            });
+
+        const port = await getFreePort();
+        const countFile = path.join(tmpRoot, "starts.txt");
+        const fakeBin = path.join(tmpRoot, "pocketbase");
+        fs.writeFileSync(
+            fakeBin,
+            `#!/usr/bin/env node
+const fs = require("node:fs");
+const http = require("node:http");
+const countFile = ${JSON.stringify(countFile)};
+const count = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, "utf8")) + 1 : 1;
+fs.writeFileSync(countFile, String(count));
+const httpArg = process.argv.find((a) => a.startsWith("--http=")) || "--http=127.0.0.1:${port}";
+const p = Number(httpArg.split(":").pop());
+const srv = http.createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ code: 200 }));
+});
+srv.listen(p, "127.0.0.1", () => {
+    if (count === 1) {
+        setTimeout(() => process.exit(1), 60);
+    }
+});
+process.on("SIGTERM", () => srv.close(() => process.exit(0)));
+`,
+            { mode: 0o755 }
+        );
+
+        const pm = createProcessManager(
+            {
+                instancesDir: path.join(tmpRoot, "instances"),
+                controlPort: 0,
+                supervisorToken: "test-token",
+                maxCrashRetries: 2,
+                retryBaseDelayMs: 30,
+                retryMaxDelayMs: 60,
+                healthcheckTimeoutMs: 2000,
+                healthcheckIntervalMs: 20,
+            },
+            { ensureVersionInstalled: async () => ({ version: "0.43.1", binPath: fakeBin }) }
+        );
+
+        try {
+            const started = await pm.startInstance({ slug: "flaky-app", port });
+            assert.equal(started.status, "running");
+
+            const deadline = Date.now() + 3000;
+            let snap = pm.getRuntimeSnapshot("flaky-app");
+            while (Date.now() < deadline) {
+                snap = pm.getRuntimeSnapshot("flaky-app");
+                if (fs.existsSync(countFile) && Number(fs.readFileSync(countFile, "utf8")) >= 2 && snap.status === "running") {
+                    break;
+                }
+                await new Promise((r) => setTimeout(r, 30));
+            }
+
+            assert.equal(Number(fs.readFileSync(countFile, "utf8")), 2);
+            assert.equal(snap.status, "running");
+            assert.equal(snap.retryCount, 1);
+        } finally {
+            await pm.shutdownAll();
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("stops retrying after maxCrashRetries is exhausted and respects 0 retries", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pockethost-retry-limit-"));
+        const net = require("node:net");
+        const getFreePort = () =>
+            new Promise((resolve, reject) => {
+                const srv = net.createServer();
+                srv.listen(0, "127.0.0.1", () => {
+                    const { port } = srv.address();
+                    srv.close(() => resolve(port));
+                });
+                srv.on("error", reject);
+            });
+
+        const port = await getFreePort();
+        const countFile = path.join(tmpRoot, "starts.txt");
+        const fakeBin = path.join(tmpRoot, "pocketbase");
+        fs.writeFileSync(
+            fakeBin,
+            `#!/usr/bin/env node
+const fs = require("node:fs");
+const countFile = ${JSON.stringify(countFile)};
+const count = fs.existsSync(countFile) ? Number(fs.readFileSync(countFile, "utf8")) + 1 : 1;
+fs.writeFileSync(countFile, String(count));
+process.exit(1);
+`,
+            { mode: 0o755 }
+        );
+
+        const pm = createProcessManager(
+            {
+                instancesDir: path.join(tmpRoot, "instances"),
+                controlPort: 0,
+                supervisorToken: "test-token",
+                maxCrashRetries: 2,
+                retryBaseDelayMs: 25,
+                retryMaxDelayMs: 50,
+                healthcheckTimeoutMs: 500,
+                healthcheckIntervalMs: 20,
+            },
+            { ensureVersionInstalled: async () => ({ version: "0.43.1", binPath: fakeBin }) }
+        );
+
+        try {
+            await assert.rejects(() => pm.startInstance({ slug: "crash-app", port }));
+
+            const deadline = Date.now() + 3000;
+            let snap = pm.getRuntimeSnapshot("crash-app");
+            while (Date.now() < deadline) {
+                snap = pm.getRuntimeSnapshot("crash-app");
+                if (snap.status === "error" && !snap.retrying && snap.retryCount === 2) {
+                    break;
+                }
+                await new Promise((r) => setTimeout(r, 30));
+            }
+
+            // 1 initial start + 2 retries = 3 total attempts
+            assert.equal(Number(fs.readFileSync(countFile, "utf8")), 3);
+            assert.equal(snap.status, "error");
+            assert.equal(snap.retryCount, 2);
+
+            // Setting maxCrashRetries to 0 disables retries
+            assert.equal(pm.setMaxCrashRetries(0), 0);
+            assert.equal(pm.getMaxCrashRetries(), 0);
+            fs.writeFileSync(countFile, "0");
+            await assert.rejects(() => pm.startInstance({ slug: "crash-app", port }));
+            await new Promise((r) => setTimeout(r, 120));
+            assert.equal(Number(fs.readFileSync(countFile, "utf8")), 1);
+            assert.equal(pm.getRuntimeSnapshot("crash-app").status, "error");
+        } finally {
+            await pm.shutdownAll();
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
 });

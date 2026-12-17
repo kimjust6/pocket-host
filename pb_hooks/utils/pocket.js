@@ -2,8 +2,11 @@ const {
     POCKET_COLLECTION_INSTANCES,
     POCKET_COLLECTION_AUDIT_LOGS,
     POCKET_COLLECTION_NPM_SETTINGS,
+    POCKET_COLLECTION_HOST_SETTINGS,
     DEFAULT_INSTANCE_PORT_START,
     DEFAULT_INSTANCE_PORT_END,
+    DEFAULT_MAX_CRASH_RETRIES,
+    MAX_CRASH_RETRIES_LIMIT,
 } = require("./constants.js");
 const { readEnv } = require("./http.js");
 const { allocateNextPort, serializeInstanceRecord } = require("./instances.js");
@@ -229,6 +232,63 @@ function saveNpmSettings(input = {}) {
     };
 }
 
+/**
+ * Clamp and normalize a crash retry count into [0, MAX_CRASH_RETRIES_LIMIT].
+ * @param {*} value
+ * @param {number} [fallback=DEFAULT_MAX_CRASH_RETRIES]
+ * @returns {number}
+ */
+function normalizeMaxCrashRetries(value, fallback = DEFAULT_MAX_CRASH_RETRIES) {
+    if (value === undefined || value === null || value === "") {
+        return fallback;
+    }
+    const num = Number(value);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.max(0, Math.min(MAX_CRASH_RETRIES_LIMIT, Math.floor(num)));
+}
+
+/**
+ * Read global PocketHost settings (DB record first, falling back to env/defaults).
+ * @returns {{ maxCrashRetries: number }}
+ */
+function getHostSettings() {
+    let dbRec = null;
+    if (typeof $app !== "undefined") {
+        try {
+            const list = $app.findRecordsByFilter(POCKET_COLLECTION_HOST_SETTINGS, "", "-created", 1, 0) || [];
+            dbRec = list[0] || null;
+        } catch (_) {}
+    }
+
+    const envDefault = normalizeMaxCrashRetries(readEnv("INSTANCE_MAX_RETRIES"), DEFAULT_MAX_CRASH_RETRIES);
+    const maxCrashRetries = dbRec
+        ? normalizeMaxCrashRetries(dbRec.getInt("maxCrashRetries"), envDefault)
+        : envDefault;
+
+    return { maxCrashRetries };
+}
+
+/**
+ * Save global PocketHost settings into `host_settings`.
+ * @param {Object} input
+ * @returns {{ maxCrashRetries: number }}
+ */
+function saveHostSettings(input = {}) {
+    const collection = $app.findCollectionByNameOrId(POCKET_COLLECTION_HOST_SETTINGS);
+    const existingList = $app.findRecordsByFilter(POCKET_COLLECTION_HOST_SETTINGS, "", "-created", 1, 0) || [];
+    const record = existingList[0] || new Record(collection);
+
+    const parsed = Number(input.maxCrashRetries);
+    if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < 0 || parsed > MAX_CRASH_RETRIES_LIMIT) {
+        throw new Error(`maxCrashRetries must be an integer between 0 and ${MAX_CRASH_RETRIES_LIMIT}.`);
+    }
+
+    record.set("maxCrashRetries", parsed);
+    $app.save(record);
+
+    return { maxCrashRetries: parsed };
+}
+
 module.exports = {
     hasAnySuperuser,
     createInitialSuperuser,
@@ -242,4 +302,7 @@ module.exports = {
     listAuditLogs,
     getNpmSettings,
     saveNpmSettings,
+    normalizeMaxCrashRetries,
+    getHostSettings,
+    saveHostSettings,
 };

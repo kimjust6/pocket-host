@@ -6,6 +6,7 @@ const DashboardView = () => import('../views/DashboardView.vue');
 const ProxiesView = () => import('../views/ProxiesView.vue');
 const VersionsView = () => import('../views/VersionsView.vue');
 const AuditLogView = () => import('../views/AuditLogView.vue');
+const SettingsView = () => import('../views/SettingsView.vue');
 const LoginView = () => import('../views/LoginView.vue');
 const NotFoundView = () => import('../views/NotFoundView.vue');
 
@@ -21,6 +22,7 @@ export function createAppRouter() {
             { path: '/proxies', name: 'proxies', component: ProxiesView, meta: { title: 'Proxies | PocketHost' } },
             { path: '/versions', name: 'versions', component: VersionsView, meta: { title: 'Versions | PocketHost' } },
             { path: '/audit', name: 'audit', component: AuditLogView, meta: { title: 'Audit Log | PocketHost' } },
+            { path: '/settings', name: 'settings', component: SettingsView, meta: { title: 'Settings | PocketHost' } },
             { path: '/pagenotfound', name: 'pagenotfound', component: NotFoundView, meta: { public: true, title: '404 | PocketHost' } },
             { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView, meta: { public: true, title: '404 | PocketHost' } },
         ],

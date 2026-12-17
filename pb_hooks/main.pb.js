@@ -66,8 +66,11 @@ routerAdd("GET", "/api/host/internal/bootstrap", (e) => {
     if (!isSupervisorAuthorized(e)) {
         return e.json(401, { error: "Unauthorized: invalid supervisor token." });
     }
-    const { listInstanceRecords } = require(`${__hooks}/utils/pocket.js`);
-    return e.json(200, { instances: listInstanceRecords() });
+    const { listInstanceRecords, getHostSettings } = require(`${__hooks}/utils/pocket.js`);
+    return e.json(200, {
+        instances: listInstanceRecords(),
+        settings: getHostSettings(),
+    });
 });
 
 // Internal status/version sync callback from the Supervisor
@@ -705,6 +708,45 @@ routerAdd("GET", "/api/host/audit", (e) => {
         if (q > 0) limit = q;
     } catch (_) {}
     return e.json(200, { items: listAuditLogs(limit) });
+});
+
+// Global PocketHost settings
+routerAdd("GET", "/api/host/settings", (e) => {
+    const { isSuperuserRequest } = require(`${__hooks}/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { getHostSettings } = require(`${__hooks}/utils/pocket.js`);
+    return e.json(200, { settings: getHostSettings() });
+});
+
+routerAdd("PUT", "/api/host/settings", (e) => {
+    const { isSuperuserRequest, readJsonBody, getActorEmail } = require(`${__hooks}/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { saveHostSettings, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
+    const body = readJsonBody(e);
+
+    let saved;
+    try {
+        saved = saveHostSettings(body);
+    } catch (err) {
+        return e.json(400, { error: err?.message || "Invalid host settings." });
+    }
+
+    const supRes = callSupervisor("PUT", "/internal/settings", { maxCrashRetries: saved.maxCrashRetries }, 10);
+    recordAuditLog(
+        "host.settings",
+        "",
+        `Updated global settings (maxCrashRetries=${saved.maxCrashRetries})`,
+        getActorEmail(e)
+    );
+    return e.json(200, {
+        settings: saved,
+        supervisorSynced: supRes.ok,
+    });
 });
 
 // Nginx Proxy Manager (NPM) integration endpoints

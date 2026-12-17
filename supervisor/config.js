@@ -8,6 +8,8 @@ const {
     DEFAULT_SUPERVISOR_PORT,
     DEFAULT_INSTANCE_PORT_START,
     DEFAULT_INSTANCE_PORT_END,
+    DEFAULT_MAX_CRASH_RETRIES,
+    MAX_CRASH_RETRIES_LIMIT,
 } = require("../pb_hooks/utils/constants.js");
 
 /**
@@ -74,6 +76,15 @@ function loadConfig(env = process.env) {
         localIp: String(env.LOCAL_IP || "").trim() || detectLocalIp(),
         githubToken: String(env.GITHUB_TOKEN || "").trim(),
         autoUpdateIntervalHours: Math.max(0, Number(env.AUTO_UPDATE_INTERVAL_HOURS ?? 6) || 0),
+        maxCrashRetries: (() => {
+            const raw = env.INSTANCE_MAX_RETRIES;
+            if (raw === undefined || raw === null || String(raw).trim() === "") {
+                return DEFAULT_MAX_CRASH_RETRIES;
+            }
+            const num = Number(raw);
+            if (!Number.isFinite(num)) return DEFAULT_MAX_CRASH_RETRIES;
+            return Math.max(0, Math.min(MAX_CRASH_RETRIES_LIMIT, Math.floor(num)));
+        })(),
         adminEmail: String(env.ADMIN_EMAIL || "").trim(),
         adminPassword: String(env.ADMIN_PASSWORD || ""),
         controlPocketBaseBin: String(env.CONTROL_PB_BIN || "pocketone").trim(),

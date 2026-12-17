@@ -16,6 +16,7 @@ export const useConfigStore = defineStore('config', () => {
             { title: 'Proxies', url: '/proxies' },
             { title: 'Versions', url: '/versions' },
             { title: 'Audit Log', url: '/audit' },
+            { title: 'Settings', url: '/settings' },
         ],
     });
 

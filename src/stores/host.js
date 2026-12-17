@@ -16,6 +16,9 @@ export const useHostStore = defineStore('host', () => {
     const dockerStatus = ref(null);
     const checkingDocker = ref(false);
     const updatingDocker = ref(false);
+    const settings = ref({ maxCrashRetries: 3 });
+    const loadingSettings = ref(false);
+    const savingSettings = ref(false);
     const busySlugs = ref({});
     const busyVersions = ref({});
     const error = ref('');
@@ -215,6 +218,32 @@ export const useHostStore = defineStore('host', () => {
         }
     }
 
+    async function fetchSettings() {
+        loadingSettings.value = true;
+        try {
+            const data = await hostApi.getSettings();
+            if (data?.settings) {
+                settings.value = data.settings;
+            }
+            return settings.value;
+        } finally {
+            loadingSettings.value = false;
+        }
+    }
+
+    async function saveSettings(payload) {
+        savingSettings.value = true;
+        try {
+            const data = await hostApi.saveSettings(payload);
+            if (data?.settings) {
+                settings.value = data.settings;
+            }
+            return data;
+        } finally {
+            savingSettings.value = false;
+        }
+    }
+
     return {
         instances,
         versions,
@@ -229,6 +258,9 @@ export const useHostStore = defineStore('host', () => {
         dockerStatus,
         checkingDocker,
         updatingDocker,
+        settings,
+        loadingSettings,
+        savingSettings,
         busySlugs,
         busyVersions,
         error,
@@ -249,5 +281,7 @@ export const useHostStore = defineStore('host', () => {
         fetchAuditLogs,
         checkDockerRelease,
         updateDockerImage,
+        fetchSettings,
+        saveSettings,
     };
 });

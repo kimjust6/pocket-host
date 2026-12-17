@@ -4,6 +4,7 @@ const path = require("node:path");
 const { spawn, execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { resolveSafeInstanceDir } = require("./config.js");
+const { DEFAULT_MAX_CRASH_RETRIES, MAX_CRASH_RETRIES_LIMIT } = require("../pb_hooks/utils/constants.js");
 
 const execFileAsync = promisify(execFile);
 const MAX_LOG_LINES = 500;
@@ -52,6 +53,40 @@ function createProcessManager(config, versionManager) {
     const logBuffers = new Map();
     let controlProc = null;
     let shuttingDown = false;
+    let maxCrashRetries = normalizeRetries(config.maxCrashRetries, DEFAULT_MAX_CRASH_RETRIES);
+    const retryBaseDelayMs = Math.max(10, Number(config.retryBaseDelayMs ?? 1000) || 1000);
+    const retryMaxDelayMs = Math.max(retryBaseDelayMs, Number(config.retryMaxDelayMs ?? 15000) || 15000);
+    const retryResetStableMs = Math.max(100, Number(config.retryResetStableMs ?? 60000) || 60000);
+    const healthcheckTimeoutMs = Math.max(200, Number(config.healthcheckTimeoutMs ?? 12000) || 12000);
+    const healthcheckIntervalMs = Math.max(20, Number(config.healthcheckIntervalMs ?? 250) || 250);
+
+    function normalizeRetries(value, fallback = DEFAULT_MAX_CRASH_RETRIES) {
+        if (value === undefined || value === null || value === "") return fallback;
+        const num = Number(value);
+        if (!Number.isFinite(num)) return fallback;
+        return Math.max(0, Math.min(MAX_CRASH_RETRIES_LIMIT, Math.floor(num)));
+    }
+
+    function getMaxCrashRetries() {
+        return maxCrashRetries;
+    }
+
+    function setMaxCrashRetries(value) {
+        maxCrashRetries = normalizeRetries(value, maxCrashRetries);
+        return maxCrashRetries;
+    }
+
+    function clearInstanceTimers(runtime) {
+        if (!runtime) return;
+        if (runtime.retryTimer) {
+            clearTimeout(runtime.retryTimer);
+            runtime.retryTimer = null;
+        }
+        if (runtime.stableTimer) {
+            clearTimeout(runtime.stableTimer);
+            runtime.stableTimer = null;
+        }
+    }
 
     function appendLog(slug, stream, text) {
         const lines = String(text || "")
@@ -96,14 +131,20 @@ function createProcessManager(config, versionManager) {
         return instanceDir;
     }
 
-    async function waitForHttpHealth(port, timeoutMs = 12000) {
+    async function waitForHttpHealth(port, timeoutMs = healthcheckTimeoutMs, shouldContinue = null) {
         const deadline = Date.now() + timeoutMs;
         while (Date.now() < deadline) {
+            if (typeof shouldContinue === "function" && !shouldContinue()) {
+                return false;
+            }
             try {
                 const res = await fetch(`http://127.0.0.1:${port}/api/health`);
                 if (res.ok) return true;
             } catch (_) {}
-            await new Promise((r) => setTimeout(r, 250));
+            if (typeof shouldContinue === "function" && !shouldContinue()) {
+                return false;
+            }
+            await new Promise((r) => setTimeout(r, healthcheckIntervalMs));
         }
         return false;
     }
@@ -174,6 +215,8 @@ function createProcessManager(config, versionManager) {
                 startedAt: null,
                 uptimeSeconds: 0,
                 lastError: "",
+                retryCount: 0,
+                retrying: false,
             };
         }
         const uptimeSeconds =
@@ -189,6 +232,8 @@ function createProcessManager(config, versionManager) {
             startedAt: rt.startedAt || null,
             uptimeSeconds,
             lastError: rt.lastError || "",
+            retryCount: rt.retryCount || 0,
+            retrying: Boolean(rt.retryTimer),
         };
     }
 
@@ -284,6 +329,7 @@ function createProcessManager(config, versionManager) {
 
     async function stopInstance(slug) {
         const rt = runtimes.get(slug);
+        clearInstanceTimers(rt);
         if (!rt || !rt.proc || rt.proc.exitCode !== null) {
             runtimes.set(slug, {
                 ...(rt || { port: null, resolvedVersion: "" }),
@@ -292,11 +338,15 @@ function createProcessManager(config, versionManager) {
                 startedAt: null,
                 lastError: "",
                 intentionalStop: true,
+                retryCount: 0,
+                retryTimer: null,
+                stableTimer: null,
             });
             return getRuntimeSnapshot(slug);
         }
 
         rt.intentionalStop = true;
+        rt.retryCount = 0;
         appendLog(slug, "system", "Stopping PocketBase instance (SIGTERM)...");
         await stopChildProcess(rt.proc);
         rt.proc = null;
@@ -305,14 +355,119 @@ function createProcessManager(config, versionManager) {
         return getRuntimeSnapshot(slug);
     }
 
+    function scheduleStableReset(slug, runtime) {
+        if (runtime.stableTimer) {
+            clearTimeout(runtime.stableTimer);
+        }
+        runtime.stableTimer = setTimeout(() => {
+            runtime.stableTimer = null;
+            if (runtimes.get(slug) === runtime && runtime.status === "running") {
+                runtime.retryCount = 0;
+            }
+        }, retryResetStableMs);
+        if (typeof runtime.stableTimer.unref === "function") {
+            runtime.stableTimer.unref();
+        }
+    }
+
+    function scheduleCrashRetry(slug, runtime, reason) {
+        if (shuttingDown || runtime.intentionalStop) return false;
+        if (runtime.retryTimer) return true;
+
+        const limit = maxCrashRetries;
+        const currentRetries = runtime.retryCount || 0;
+        if (currentRetries >= limit) {
+            runtime.status = "error";
+            runtime.lastError = reason;
+            if (limit > 0) {
+                appendLog(
+                    slug,
+                    "system",
+                    `Exhausted all ${limit} crash ${limit === 1 ? "retry" : "retries"}. Instance remains in error state.`
+                );
+            }
+            syncControlStatus(slug, {
+                status: "error",
+                lastError: runtime.lastError,
+                ...(limit > 0
+                    ? {
+                          auditAction: "instance.crash_limit",
+                          auditDetails: `Stopped retrying after ${limit} failed ${limit === 1 ? "attempt" : "attempts"}: ${reason}`,
+                      }
+                    : {}),
+            });
+            return false;
+        }
+
+        runtime.retryCount = currentRetries + 1;
+        const attempt = runtime.retryCount;
+        const delayMs = Math.min(retryBaseDelayMs * Math.pow(2, attempt - 1), retryMaxDelayMs);
+        runtime.status = "starting";
+        runtime.lastError = reason;
+
+        appendLog(
+            slug,
+            "system",
+            `Instance crashed/errored (${reason}). Retrying in ${delayMs}ms (attempt ${attempt}/${limit})...`
+        );
+        syncControlStatus(slug, {
+            status: "starting",
+            lastError: runtime.lastError,
+        });
+
+        runtime.retryTimer = setTimeout(async () => {
+            runtime.retryTimer = null;
+            if (shuttingDown || runtime.intentionalStop || runtimes.get(slug) !== runtime) {
+                return;
+            }
+            try {
+                const snap = await startInstance({
+                    slug,
+                    port: runtime.port,
+                    versionMode: runtime.versionMode,
+                    pinnedVersion: runtime.pinnedVersion,
+                    envVars: runtime.envVars,
+                    _isRetry: true,
+                });
+                appendLog(slug, "system", `Instance recovered on retry attempt ${attempt}/${limit}.`);
+                syncControlStatus(slug, {
+                    status: "running",
+                    resolvedVersion: snap.resolvedVersion,
+                    lastError: "",
+                    lastStartedAt: snap.startedAt || new Date().toISOString(),
+                    auditAction: "instance.auto_restart",
+                    auditDetails: `Recovered on retry attempt ${attempt}/${limit}`,
+                });
+            } catch (err) {
+                const currentRuntime = runtimes.get(slug);
+                if (currentRuntime && !shuttingDown && !currentRuntime.intentionalStop) {
+                    scheduleCrashRetry(slug, currentRuntime, err?.message || "Retry start failed");
+                }
+            }
+        }, delayMs);
+        if (typeof runtime.retryTimer.unref === "function") {
+            runtime.retryTimer.unref();
+        }
+        return true;
+    }
+
     async function startInstance(opts) {
-        const { slug, port, versionMode = "latest", pinnedVersion = "", envVars = {} } = opts;
+        const {
+            slug,
+            port,
+            versionMode = "latest",
+            pinnedVersion = "",
+            envVars = {},
+            autoRetry = true,
+            _isRetry = false,
+        } = opts;
         const instanceDir = ensureInstanceDirectories(slug);
 
         const existing = runtimes.get(slug);
         if (existing?.proc && existing.proc.exitCode === null) {
             return getRuntimeSnapshot(slug);
         }
+        clearInstanceTimers(existing);
 
         const { version, binPath } = await versionManager.ensureVersionInstalled(versionMode, pinnedVersion);
         const bindHost = config.routingMode === "port" ? "0.0.0.0" : "127.0.0.1";
@@ -337,6 +492,10 @@ function createProcessManager(config, versionManager) {
             startedAt: new Date().toISOString(),
             lastError: "",
             intentionalStop: false,
+            starting: true,
+            retryCount: _isRetry ? existing?.retryCount || 0 : 0,
+            retryTimer: null,
+            stableTimer: null,
             proc: null,
         };
         runtimes.set(slug, runtime);
@@ -349,37 +508,64 @@ function createProcessManager(config, versionManager) {
         });
         runtime.proc = proc;
 
-        proc.stdout.on("data", (chunk) => appendLog(slug, "stdout", chunk));
-        proc.stderr.on("data", (chunk) => appendLog(slug, "stderr", chunk));
-        proc.on("exit", (code, signal) => {
+        let handledExit = false;
+        const handleUnexpectedExit = (reason) => {
+            if (handledExit || runtime.proc !== proc) return;
+            handledExit = true;
             runtime.proc = null;
             runtime.startedAt = null;
+            if (runtime.stableTimer) {
+                clearTimeout(runtime.stableTimer);
+                runtime.stableTimer = null;
+            }
             if (runtime.intentionalStop || shuttingDown) {
                 runtime.status = "stopped";
                 appendLog(slug, "system", "Instance stopped.");
                 return;
             }
-            runtime.status = "error";
-            runtime.lastError = `Process exited unexpectedly (code=${code}, signal=${signal || "none"})`;
-            appendLog(slug, "system", runtime.lastError);
-            syncControlStatus(slug, {
-                status: "error",
-                lastError: runtime.lastError,
-            });
+            runtime.lastError = reason;
+            appendLog(slug, "system", reason);
+            if (runtime.starting) {
+                runtime.status = "error";
+                return;
+            }
+            scheduleCrashRetry(slug, runtime, reason);
+        };
+
+        proc.stdout.on("data", (chunk) => appendLog(slug, "stdout", chunk));
+        proc.stderr.on("data", (chunk) => appendLog(slug, "stderr", chunk));
+        proc.on("error", (err) => {
+            handleUnexpectedExit(`Process error: ${err?.message || "spawn failed"}`);
+        });
+        proc.on("exit", (code, signal) => {
+            handleUnexpectedExit(`Process exited unexpectedly (code=${code}, signal=${signal || "none"})`);
         });
 
-        const healthy = await waitForHttpHealth(port, 12000);
-        if (!healthy || proc.exitCode !== null) {
+        const healthy = await waitForHttpHealth(
+            port,
+            healthcheckTimeoutMs,
+            () => !shuttingDown && !runtime.intentionalStop && proc.exitCode === null && runtime.proc === proc
+        );
+        if (!healthy || proc.exitCode !== null || runtime.proc !== proc) {
             runtime.status = "error";
             if (!runtime.lastError) {
                 runtime.lastError = `Healthcheck timed out on port ${port}`;
             }
+            handledExit = true;
+            runtime.starting = false;
+            runtime.proc = null;
+            runtime.startedAt = null;
             await stopChildProcess(proc).catch(() => {});
+            if (!_isRetry && autoRetry !== false && !runtime.intentionalStop && !shuttingDown) {
+                scheduleCrashRetry(slug, runtime, runtime.lastError);
+            }
             throw new Error(runtime.lastError);
         }
 
+        runtime.starting = false;
         runtime.status = "running";
         runtime.lastError = "";
+        scheduleStableReset(slug, runtime);
         return getRuntimeSnapshot(slug);
     }
 
@@ -540,6 +726,7 @@ function createProcessManager(config, versionManager) {
                 versionMode: "pinned",
                 pinnedVersion: targetVersion,
                 envVars,
+                autoRetry: false,
             });
             return { slug, upgraded: true, status: snap.status, resolvedVersion: targetVersion };
         } catch (err) {
@@ -609,6 +796,9 @@ function createProcessManager(config, versionManager) {
                 return;
             }
             const payload = await res.json();
+            if (payload?.settings && payload.settings.maxCrashRetries !== undefined) {
+                setMaxCrashRetries(payload.settings.maxCrashRetries);
+            }
             const instances = Array.isArray(payload?.instances) ? payload.instances : [];
             for (const inst of instances) {
                 if (!shouldAutostartOnBoot(inst)) {
@@ -633,10 +823,13 @@ function createProcessManager(config, versionManager) {
                     });
                 } catch (err) {
                     console.error(`[supervisor] Failed to autostart ${inst.slug}:`, err.message);
-                    await syncControlStatus(inst.slug, {
-                        status: "error",
-                        lastError: err.message,
-                    });
+                    const snap = getRuntimeSnapshot(inst.slug);
+                    if (snap.status !== "starting") {
+                        await syncControlStatus(inst.slug, {
+                            status: "error",
+                            lastError: err.message,
+                        });
+                    }
                 }
             }
         } catch (err) {
@@ -658,6 +851,8 @@ function createProcessManager(config, versionManager) {
         subscribeLogs,
         getRuntimeSnapshot,
         getAllRuntimeSnapshots,
+        getMaxCrashRetries,
+        setMaxCrashRetries,
         startControlPlane,
         reconcileBootInstances,
         createInstance,

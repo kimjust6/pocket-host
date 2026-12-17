@@ -199,6 +199,15 @@ export const hostApi = {
             method: 'DELETE',
         });
     },
+    getSettings() {
+        return apiRequest('/api/host/settings');
+    },
+    saveSettings(payload) {
+        return apiRequest('/api/host/settings', {
+            method: 'PUT',
+            body: JSON.stringify(payload),
+        });
+    },
     openLogStream(slug, onEntry, onError, onOpen) {
         const { token } = loadStoredAuth();
         const url = `/api/host/instances/${encodeURIComponent(slug)}/logs?token=${encodeURIComponent(token)}`;
