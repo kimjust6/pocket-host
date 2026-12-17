@@ -68,11 +68,21 @@ describe("Docker Hub release checker & updater", () => {
         const configured = createDockerUpdater(
             {
                 dockerImage: "mletemps/pocket-host",
+                currentVersion: "1.0.5",
                 dockerUpdateWebhookUrl: "https://portainer.example.com/api/webhooks/123",
                 dockerUpdateWebhookToken: "secret-hook-token",
             },
             {
                 fetch: async (url, init) => {
+                    if (url.startsWith("https://hub.docker.com/")) {
+                        return {
+                            ok: true,
+                            status: 200,
+                            json: async () => ({
+                                results: [{ name: "9.9.9", digest: "sha256:new", last_updated: "2026-12-16T20:00:00Z" }],
+                            }),
+                        };
+                    }
                     calls.push({ url, method: init.method, headers: init.headers });
                     return { ok: true, status: 204, text: async () => "" };
                 },
@@ -92,8 +102,18 @@ describe("Docker Hub release checker & updater", () => {
         const calls = [];
         try {
             const updater = createDockerUpdater(
-                { dockerImage: "mletemps/pocket-host", dockerSocketPath: tmpSock },
+                { dockerImage: "mletemps/pocket-host", currentVersion: "1.0.5", dockerSocketPath: tmpSock },
                 {
+                    fetch: async () => ({
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            results: [
+                                { name: "latest", digest: "sha256:newer", last_updated: "2026-12-16T20:00:00Z" },
+                                { name: "9.9.9", digest: "sha256:newer", last_updated: "2026-12-16T20:00:00Z" },
+                            ],
+                        }),
+                    }),
                     dockerSocket: async (_sock, method, apiPath, body) => {
                         calls.push({ method, apiPath, body });
                         if (method === "GET" && apiPath.startsWith("/containers/")) {
@@ -119,6 +139,54 @@ describe("Docker Hub release checker & updater", () => {
             assert.equal(calls.length, 4);
             assert.equal(calls[2].body.Image, "mletemps/pocket-host:latest");
             assert.equal(calls[2].body.HostConfig.AutoRemove, true);
+        } finally {
+            fs.rmSync(tmpSock, { force: true });
+        }
+    });
+
+    it("skips repull when the running Docker image is already the latest", async () => {
+        const tmpSock = path.join(os.tmpdir(), `ph-mock-sock-latest-${Date.now()}`);
+        fs.writeFileSync(tmpSock, "");
+        const socketCalls = [];
+        try {
+            const updater = createDockerUpdater(
+                {
+                    dockerImage: "mletemps/pocket-host",
+                    currentVersion: "1.0.5",
+                    dockerSocketPath: tmpSock,
+                },
+                {
+                    fetch: async () => ({
+                        ok: true,
+                        status: 200,
+                        json: async () => ({
+                            results: [
+                                { name: "latest", digest: "sha256:same", last_updated: "2026-12-16T20:00:00Z" },
+                                { name: "1.0.5", digest: "sha256:same", last_updated: "2026-12-16T20:00:00Z" },
+                            ],
+                        }),
+                    }),
+                    dockerSocket: async (_sock, method, apiPath) => {
+                        socketCalls.push({ method, apiPath });
+                        if (method === "GET" && apiPath.startsWith("/containers/")) {
+                            return { status: 200, text: "", json: { Id: "container123", Image: "sha256:localimg" } };
+                        }
+                        if (method === "GET" && apiPath.startsWith("/images/")) {
+                            return {
+                                status: 200,
+                                text: "",
+                                json: { RepoDigests: ["mletemps/pocket-host@sha256:same"] },
+                            };
+                        }
+                        throw new Error(`Should not pull or recreate when already latest: ${method} ${apiPath}`);
+                    },
+                }
+            );
+
+            const res = await updater.triggerDockerUpdate();
+            assert.equal(res.ok, true);
+            assert.equal(res.alreadyLatest, true);
+            assert.equal(socketCalls.some((c) => c.apiPath.startsWith("/images/create")), false);
         } finally {
             fs.rmSync(tmpSock, { force: true });
         }

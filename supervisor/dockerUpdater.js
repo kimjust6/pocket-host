@@ -260,7 +260,22 @@ function createDockerUpdater(config, deps = {}) {
         };
     }
 
-    async function upgradeViaDockerSocket() {
+    function isAlreadyLatest(release, localRepoDigests = []) {
+        if (!release) return false;
+        if (
+            release.latestDigest &&
+            Array.isArray(localRepoDigests) &&
+            localRepoDigests.some((d) => String(d || "").endsWith(`@${release.latestDigest}`))
+        ) {
+            return true;
+        }
+        if (release.latestVersion && !release.updateAvailable) {
+            return true;
+        }
+        return false;
+    }
+
+    async function upgradeViaDockerSocket(release = null) {
         const repo = normalizeDockerRepo(config.dockerImage || "mletemps/pocket-host");
         const tag = "latest";
         const targetImage = `${repo}:${tag}`;
@@ -271,6 +286,33 @@ function createDockerUpdater(config, deps = {}) {
             throw new Error(
                 `Unable to inspect current container (${containerId}) via Docker socket: ${inspectRes.json?.message || inspectRes.text || inspectRes.status}`
             );
+        }
+
+        let localRepoDigests = [];
+        if (inspectRes.json?.Image) {
+            const imgRes = await dockerSocket(
+                socketPath,
+                "GET",
+                `/images/${encodeURIComponent(inspectRes.json.Image)}/json`,
+                null,
+                10000
+            ).catch(() => null);
+            if (imgRes?.status < 300 && Array.isArray(imgRes.json?.RepoDigests)) {
+                localRepoDigests = imgRes.json.RepoDigests;
+            }
+        }
+
+        if (isAlreadyLatest(release, localRepoDigests)) {
+            const verLabel = release.latestVersion || release.currentVersion;
+            return {
+                ok: true,
+                alreadyLatest: true,
+                method: "none",
+                image: targetImage,
+                currentVersion: release.currentVersion,
+                latestVersion: release.latestVersion,
+                message: `${repo} is already on the latest image${verLabel ? ` (v${verLabel})` : ""}. Skipping repull.`,
+            };
         }
 
         const pullRes = await dockerSocket(
@@ -343,16 +385,29 @@ function createDockerUpdater(config, deps = {}) {
     }
 
     async function triggerDockerUpdate() {
+        const release = await checkLatestRelease().catch(() => null);
         const rawWebhook = String(config.dockerUpdateWebhookUrl || "").trim();
         if (!rawWebhook) {
             if (fs.existsSync(socketPath)) {
-                return upgradeViaDockerSocket();
+                return upgradeViaDockerSocket(release);
             }
             const err = new Error(
                 "Docker self-upgrade is not configured. Mount /var/run/docker.sock:/var/run/docker.sock or set DOCKER_UPDATE_WEBHOOK_URL, or run `docker compose pull && docker compose up -d` on your host."
             );
             err.statusCode = 400;
             throw err;
+        }
+
+        if (isAlreadyLatest(release, [])) {
+            return {
+                ok: true,
+                alreadyLatest: true,
+                method: "none",
+                image: release.image,
+                currentVersion: release.currentVersion,
+                latestVersion: release.latestVersion,
+                message: `${release.image} is already on the latest image (v${release.currentVersion}). Skipping repull.`,
+            };
         }
 
         const webhookUrl = validateWebhookUrl(rawWebhook, {
