@@ -161,33 +161,85 @@ function req(method, path, body) {
     r.end();
   });
 }
+function sameJson(a, b) {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+function cleanEndpoint(ep, shortId) {
+  if (!ep || typeof ep !== "object") return {};
+  const out = {};
+  if (ep.IPAMConfig) out.IPAMConfig = ep.IPAMConfig;
+  if (Array.isArray(ep.Links) && ep.Links.length) out.Links = ep.Links;
+  if (Array.isArray(ep.Aliases)) {
+    const aliases = ep.Aliases.filter((a) => a && a !== shortId);
+    if (aliases.length) out.Aliases = aliases;
+  }
+  return out;
+}
 (async () => {
   const infoRes = await req("GET", "/containers/" + encodeURIComponent(oldId) + "/json");
   if (infoRes.status >= 300) throw new Error("Inspect failed: " + infoRes.text);
   const info = JSON.parse(infoRes.text);
   const oldImageId = envOldImageId || info.Image || "";
+  const shortId = String(info.Id || oldId).slice(0, 12);
   const name = (info.Name || "").replace(/^\\//, "");
-  await req("POST", "/containers/" + encodeURIComponent(oldId) + "/stop?t=15");
-  await req("DELETE", "/containers/" + encodeURIComponent(oldId));
-  const createBody = {
-    ...info.Config,
-    Image: targetImage,
-    HostConfig: info.HostConfig,
-    NetworkingConfig: info.NetworkSettings && info.NetworkSettings.Networks ? { EndpointsConfig: info.NetworkSettings.Networks } : undefined
-  };
-  const createRes = await req("POST", "/containers/create" + (name ? "?name=" + encodeURIComponent(name) : ""), createBody);
-  if (createRes.status >= 300) throw new Error("Create failed: " + createRes.text);
-  const created = JSON.parse(createRes.text);
-  const startRes = await req("POST", "/containers/" + encodeURIComponent(created.Id) + "/start");
-  if (startRes.status >= 300) throw new Error("Start failed: " + startRes.text);
+
+  let oldImg = null;
   if (oldImageId) {
-    try {
-      const newImgRes = await req("GET", "/images/" + encodeURIComponent(targetImage) + "/json");
-      const newImg = newImgRes.status < 300 ? JSON.parse(newImgRes.text) : null;
-      if (!newImg || newImg.Id !== oldImageId) {
-        await req("DELETE", "/images/" + encodeURIComponent(oldImageId));
-      }
-    } catch (_) {}
+    const oldImgRes = await req("GET", "/images/" + encodeURIComponent(oldImageId) + "/json").catch(() => null);
+    if (oldImgRes && oldImgRes.status < 300) oldImg = JSON.parse(oldImgRes.text);
+  }
+  let newImg = null;
+  const newImgRes = await req("GET", "/images/" + encodeURIComponent(targetImage) + "/json").catch(() => null);
+  if (newImgRes && newImgRes.status < 300) newImg = JSON.parse(newImgRes.text);
+
+  const cfg = { ...info.Config, Image: targetImage };
+  if (cfg.Hostname === shortId) delete cfg.Hostname;
+  if (!oldImg || sameJson(cfg.Entrypoint, oldImg.Config && oldImg.Config.Entrypoint)) delete cfg.Entrypoint;
+  if (!oldImg || sameJson(cfg.Cmd, oldImg.Config && oldImg.Config.Cmd)) delete cfg.Cmd;
+  if (!oldImg || sameJson(cfg.WorkingDir, oldImg.Config && oldImg.Config.WorkingDir)) delete cfg.WorkingDir;
+
+  const nets = (info.NetworkSettings && info.NetworkSettings.Networks) || {};
+  const netNames = Object.keys(nets);
+  const firstNet = netNames[0];
+  const createBody = {
+    ...cfg,
+    HostConfig: info.HostConfig,
+    NetworkingConfig: firstNet ? { EndpointsConfig: { [firstNet]: cleanEndpoint(nets[firstNet], shortId) } } : undefined
+  };
+
+  await req("POST", "/containers/" + encodeURIComponent(oldId) + "/stop?t=15");
+  const backupName = (name || shortId) + "-old-" + Date.now();
+  let renamed = false;
+  if (name) {
+    const renRes = await req("POST", "/containers/" + encodeURIComponent(oldId) + "/rename?name=" + encodeURIComponent(backupName));
+    renamed = renRes.status < 300;
+  }
+
+  let createdId = "";
+  try {
+    const createRes = await req("POST", "/containers/create" + (name ? "?name=" + encodeURIComponent(name) : ""), createBody);
+    if (createRes.status >= 300) throw new Error("Create failed: " + createRes.text);
+    const created = JSON.parse(createRes.text);
+    createdId = created.Id;
+    for (const extraNet of netNames.slice(1)) {
+      const connRes = await req("POST", "/networks/" + encodeURIComponent(extraNet) + "/connect", {
+        Container: createdId,
+        EndpointConfig: cleanEndpoint(nets[extraNet], shortId)
+      });
+      if (connRes.status >= 300) throw new Error("Network connect failed (" + extraNet + "): " + connRes.text);
+    }
+    const startRes = await req("POST", "/containers/" + encodeURIComponent(createdId) + "/start");
+    if (startRes.status >= 300) throw new Error("Start failed: " + startRes.text);
+  } catch (err) {
+    if (createdId) await req("DELETE", "/containers/" + encodeURIComponent(createdId) + "?force=1").catch(() => {});
+    if (renamed && name) await req("POST", "/containers/" + encodeURIComponent(oldId) + "/rename?name=" + encodeURIComponent(name)).catch(() => {});
+    await req("POST", "/containers/" + encodeURIComponent(oldId) + "/start").catch(() => {});
+    throw err;
+  }
+
+  await req("DELETE", "/containers/" + encodeURIComponent(oldId));
+  if (oldImageId && (!newImg || newImg.Id !== oldImageId)) {
+    await req("DELETE", "/images/" + encodeURIComponent(oldImageId)).catch(() => {});
   }
 })().catch((err) => { console.error(err); process.exit(1); });
 `.trim();

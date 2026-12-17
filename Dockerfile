@@ -50,6 +50,7 @@ RUN apk add --no-cache \
     unzip \
     tar \
     tini \
+    && ln -sf /sbin/tini /usr/bin/tini \
     && rm -rf /usr/local/lib/node_modules/npm /opt/yarn* /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 COPY --from=builder /usr/local/bin/pocketone /usr/local/bin/pocketone
