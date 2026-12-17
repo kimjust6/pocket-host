@@ -268,4 +268,73 @@ describe("mlt-cli / pocket-host-push CLI", () => {
             fs.rmSync(tmp, { recursive: true, force: true });
         }
     });
+
+    it("prompts for missing username and password on CLI when not provided", async () => {
+        const { promptMissingCredentials } = require("../packages/cli/src/prompt.js");
+
+        const asked1 = [];
+        const target1 = { user: "", password: "" };
+        await promptMissingCredentials(target1, {
+            ask: async (q, opts) => {
+                asked1.push({ q, secret: Boolean(opts?.secret) });
+                return opts?.secret ? "my-secret-pw" : "admin@example.com";
+            },
+        });
+        assert.equal(target1.user, "admin@example.com");
+        assert.equal(target1.password, "my-secret-pw");
+        assert.deepEqual(asked1, [
+            { q: "Username / email", secret: false },
+            { q: "Password", secret: true },
+        ]);
+
+        // Skips password prompt when SSH key is provided, and skips both when already set
+        const asked2 = [];
+        const target2 = { user: "", password: "", keyPath: "/home/user/.ssh/id_ed25519" };
+        await promptMissingCredentials(target2, {
+            ask: async (q) => {
+                asked2.push(q);
+                return "deploy-user";
+            },
+        });
+        assert.equal(target2.user, "deploy-user");
+        assert.deepEqual(asked2, ["Username / email"]);
+    });
+
+    it("saves prompted credentials to .env and reprompts when existing credentials are invalid", async () => {
+        const { saveCredentialsToEnv } = require("../packages/cli/src/config.js");
+        const { repromptCredentials, isSftpAuthError } = require("../packages/cli/src/prompt.js");
+
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ph-env-save-"));
+        const prevUser = process.env.POCKETHOST_USER;
+        const prevPass = process.env.POCKETHOST_PASS;
+        try {
+            const envPath = path.join(tmp, ".env");
+            fs.writeFileSync(envPath, "PORT=8080\nPOCKETHOST_USER=old@example.com\n");
+
+            saveCredentialsToEnv("new@example.com", "p@ss word#1", tmp);
+            assert.equal(process.env.POCKETHOST_USER, "new@example.com");
+            assert.equal(process.env.POCKETHOST_PASS, "p@ss word#1");
+
+            const envText = fs.readFileSync(envPath, "utf8");
+            assert.match(envText, /^PORT=8080$/m);
+            assert.match(envText, /^POCKETHOST_USER=new@example\.com$/m);
+            assert.match(envText, /^POCKETHOST_PASS="p@ss word#1"$/m);
+
+            const badTarget = { user: "old@example.com", password: "wrong" };
+            await repromptCredentials(badTarget, {
+                ask: async (_q, opts) => (opts?.secret ? "valid-pass" : "valid@example.com"),
+            });
+            assert.equal(badTarget.user, "valid@example.com");
+            assert.equal(badTarget.password, "valid-pass");
+
+            assert.equal(isSftpAuthError(new Error("All configured authentication methods failed")), true);
+            assert.equal(isSftpAuthError(new Error("ECONNREFUSED")), false);
+        } finally {
+            if (prevUser === undefined) delete process.env.POCKETHOST_USER;
+            else process.env.POCKETHOST_USER = prevUser;
+            if (prevPass === undefined) delete process.env.POCKETHOST_PASS;
+            else process.env.POCKETHOST_PASS = prevPass;
+            fs.rmSync(tmp, { recursive: true, force: true });
+        }
+    });
 });

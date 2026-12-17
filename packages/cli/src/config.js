@@ -177,6 +177,7 @@ function resolveConnection(overrides = {}, cwd = process.cwd()) {
         overrides.password ||
         process.env.POCKETHOST_PASS ||
         process.env.ADMIN_PASSWORD ||
+        globalCfg.password ||
         "";
     const projectKeyPath =
         typeof projectCfg.keyPath === "string" && projectCfg.keyPath.trim()
@@ -221,6 +222,68 @@ function resolveConnection(overrides = {}, cwd = process.cwd()) {
     };
 }
 
+function formatEnvValue(val) {
+    const str = String(val ?? "");
+    if (str === "" || /[\s#"'`$\\]/.test(str)) {
+        return JSON.stringify(str);
+    }
+    return str;
+}
+
+function resolveEnvFilePath(cwd = process.cwd()) {
+    const absCwd = path.resolve(cwd || process.cwd());
+    const localEnv = path.join(absCwd, ".env");
+    if (fs.existsSync(localEnv)) return localEnv;
+    const foundProject = findProjectConfig(absCwd);
+    if (foundProject?.baseDir) {
+        const projectEnv = path.join(foundProject.baseDir, ".env");
+        if (fs.existsSync(projectEnv)) return projectEnv;
+    }
+    return localEnv;
+}
+
+/**
+ * Persist `POCKETHOST_USER` and `POCKETHOST_PASS` to `process.env` and the nearest `.env` file.
+ * @param {string} user
+ * @param {string} password
+ * @param {string} [cwd]
+ * @returns {string} path to the `.env` file
+ */
+function saveCredentialsToEnv(user, password, cwd = process.cwd()) {
+    if (user) process.env.POCKETHOST_USER = String(user);
+    if (password) process.env.POCKETHOST_PASS = String(password);
+
+    const envPath = resolveEnvFilePath(cwd);
+    const existing = fs.existsSync(envPath) ? fs.readFileSync(envPath, "utf8") : "";
+    const lines = existing ? existing.split(/\r?\n/) : [];
+    const updates = new Map();
+    if (user) updates.set("POCKETHOST_USER", formatEnvValue(user));
+    if (password) updates.set("POCKETHOST_PASS", formatEnvValue(password));
+
+    const seen = new Set();
+    const nextLines = lines.map((line) => {
+        const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/);
+        if (match && updates.has(match[1])) {
+            seen.add(match[1]);
+            return `${match[1]}=${updates.get(match[1])}`;
+        }
+        return line;
+    });
+
+    for (const [key, val] of updates.entries()) {
+        if (!seen.has(key)) {
+            if (nextLines.length > 0 && nextLines[nextLines.length - 1] !== "") {
+                nextLines.push("");
+            }
+            nextLines.push(`${key}=${val}`);
+        }
+    }
+
+    const content = nextLines.join("\n").replace(/\n*$/, "\n");
+    fs.writeFileSync(envPath, content, { mode: 0o600 });
+    return envPath;
+}
+
 module.exports = {
     PROJECT_RC_FILE,
     getGlobalConfigDir,
@@ -234,4 +297,6 @@ module.exports = {
     readProjectLink,
     writeProjectLink,
     resolveConnection,
+    resolveEnvFilePath,
+    saveCredentialsToEnv,
 };

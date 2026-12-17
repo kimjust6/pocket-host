@@ -10,8 +10,10 @@ const {
     writeGlobalConfig,
     writeProjectConfig,
     writeProjectLink,
+    saveCredentialsToEnv,
 } = require("../config.js");
 const { authenticateControlPanel, parseCommonFlags } = require("../api.js");
+const { promptLine, promptPassword } = require("../prompt.js");
 
 async function promptText(question, defaultVal = "") {
     const rl = readline.createInterface({ input: stdin, output: stdout });
@@ -30,15 +32,17 @@ async function cmdLogin(argv) {
     const parsedUrl = new URL(httpUrl);
     const host = conn.host || parsedUrl.hostname;
     const port = conn.port || 2222;
-    const user = conn.user || (await promptText("Superuser email"));
-    const password = conn.password || (await promptText("Password"));
+    const user = conn.user || (await promptLine("Superuser email"));
+    const password = conn.password || (await promptPassword("Password"));
 
     const { token } = await authenticateControlPanel(httpUrl, user, password);
+    saveCredentialsToEnv(user, password);
     const savedPath = writeGlobalConfig({
         httpUrl,
         host,
         port,
         user,
+        password,
         token,
     });
     console.log(`Logged in as ${user} on ${httpUrl}`);

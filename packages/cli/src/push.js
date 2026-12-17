@@ -4,7 +4,8 @@ const path = require("node:path");
 const readline = require("node:readline/promises");
 const { execFileSync } = require("node:child_process");
 const SftpClient = require("ssh2-sftp-client");
-const { PROJECT_RC_FILE, resolveConnection, writeProjectConfig } = require("./config.js");
+const { PROJECT_RC_FILE, resolveConnection, writeProjectConfig, saveCredentialsToEnv } = require("./config.js");
+const { promptMissingCredentials, repromptCredentials, isSftpAuthError } = require("./prompt.js");
 
 try {
     require("dotenv").config();
@@ -518,6 +519,9 @@ async function runPush(argv = process.argv.slice(2), ctx = {}) {
             return;
         }
 
+        const wasMissingCreds = !opts.user || (!opts.password && !opts.keyPath);
+        await promptMissingCredentials(opts, { ask: ctx.ask });
+
         if (!opts.user) {
             throw new Error("SFTP username is required (--user or POCKETHOST_USER / ADMIN_EMAIL).");
         }
@@ -526,16 +530,31 @@ async function runPush(argv = process.argv.slice(2), ctx = {}) {
         }
 
         const sftp = new SftpClient();
-        const connectCfg = {
+        const buildConnectCfg = () => ({
             host: opts.host,
             port: opts.port,
             username: opts.user,
             ...(opts.password ? { password: opts.password } : {}),
             ...(opts.keyPath ? { privateKey: fs.readFileSync(opts.keyPath) } : {}),
-        };
+        });
 
         console.log(`[push] Connecting to sftp://${opts.user}@${opts.host}:${opts.port}/${opts.slug} ...`);
-        await sftp.connect(connectCfg);
+        try {
+            await sftp.connect(buildConnectCfg());
+            if (wasMissingCreds && opts.user && opts.password) {
+                saveCredentialsToEnv(opts.user, opts.password, ctx.cwd || opts.dir);
+            }
+        } catch (err) {
+            if (!isSftpAuthError(err) || !interactive) {
+                throw err;
+            }
+            console.warn(`[push] SFTP authentication failed (${err.message}). Please enter valid credentials.`);
+            await repromptCredentials(opts, { ask: ctx.ask });
+            await sftp.connect(buildConnectCfg());
+            if (opts.user && opts.password) {
+                saveCredentialsToEnv(opts.user, opts.password, ctx.cwd || opts.dir);
+            }
+        }
         try {
             const remoteRoot = `/${opts.slug}`;
             const exists = await sftp.exists(remoteRoot);

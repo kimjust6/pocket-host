@@ -13,7 +13,7 @@
     "build": "vite build",
     "docker:publish": "node scripts/docker-publish.js",
     "push": "node scripts/push.js",
-    "publish": "node scripts/publish-cli.js",
+    "npm:publish": "node scripts/publish-cli.js",
     "typegen": "node scripts/typegen.mjs",
     "check": "node -c pb_hooks/main.pb.js && node -c pb_pages/+middleware.js && for f in pb_hooks/utils/*.js supervisor/*.js scripts/*.js packages/cli/bin/*.js packages/cli/src/*.js packages/cli/src/commands/*.js; do node -c \"$f\" || exit 1; done",
     "format": "prettier --write .",

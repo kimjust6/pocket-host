@@ -2,6 +2,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const SftpClient = require("ssh2-sftp-client");
 const { parseCommonFlags } = require("../api.js");
+const { saveCredentialsToEnv } = require("../config.js");
+const { isInteractiveTty, promptMissingCredentials, repromptCredentials, isSftpAuthError } = require("../prompt.js");
 
 function requireSftpAuth(conn) {
     if (!conn.slug) {
@@ -16,15 +18,36 @@ function requireSftpAuth(conn) {
 }
 
 async function withSftp(conn, fn) {
+    const wasMissing = !conn.user || (!conn.password && !conn.keyPath);
+    if (conn.slug) {
+        await promptMissingCredentials(conn);
+    }
     requireSftpAuth(conn);
     const sftp = new SftpClient();
-    await sftp.connect({
+    const buildConnectCfg = () => ({
         host: conn.host,
         port: conn.port,
         username: conn.user,
         ...(conn.password ? { password: conn.password } : {}),
         ...(conn.keyPath ? { privateKey: fs.readFileSync(path.resolve(conn.keyPath)) } : {}),
     });
+
+    try {
+        await sftp.connect(buildConnectCfg());
+        if (wasMissing && conn.user && conn.password) {
+            saveCredentialsToEnv(conn.user, conn.password, conn.dir || process.cwd());
+        }
+    } catch (err) {
+        if (!isSftpAuthError(err) || !isInteractiveTty()) {
+            throw err;
+        }
+        console.warn(`[sftp] Authentication failed (${err.message}). Please enter valid credentials.`);
+        await repromptCredentials(conn);
+        await sftp.connect(buildConnectCfg());
+        if (conn.user && conn.password) {
+            saveCredentialsToEnv(conn.user, conn.password, conn.dir || process.cwd());
+        }
+    }
     try {
         return await fn(sftp);
     } finally {
