@@ -1,8 +1,56 @@
 <script setup>
-import { onMounted } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useHostStore } from '../stores/host';
 
 const hostStore = useHostStore();
+
+const searchQuery = ref('');
+const actionFilter = ref('all');
+const instanceFilter = ref('all');
+
+const availableActions = computed(() => {
+    const set = new Set();
+    for (const item of hostStore.auditLogs) {
+        if (item?.action) set.add(item.action);
+    }
+    return Array.from(set).sort();
+});
+
+const availableInstances = computed(() => {
+    const set = new Set();
+    for (const item of hostStore.auditLogs) {
+        if (item?.instanceSlug) set.add(item.instanceSlug);
+    }
+    return Array.from(set).sort();
+});
+
+const hasActiveFilters = computed(
+    () => searchQuery.value.trim() !== '' || actionFilter.value !== 'all' || instanceFilter.value !== 'all'
+);
+
+const filteredAuditLogs = computed(() => {
+    const q = searchQuery.value.trim().toLowerCase();
+    return hostStore.auditLogs.filter((item) => {
+        if (actionFilter.value !== 'all' && item.action !== actionFilter.value) {
+            return false;
+        }
+        if (instanceFilter.value !== 'all' && (item.instanceSlug || '') !== instanceFilter.value) {
+            return false;
+        }
+        if (!q) return true;
+        const haystack = [item.created, item.action, item.instanceSlug, item.actor, item.details]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+        return haystack.includes(q);
+    });
+});
+
+function clearFilters() {
+    searchQuery.value = '';
+    actionFilter.value = 'all';
+    instanceFilter.value = 'all';
+}
 
 onMounted(() => {
     hostStore.fetchAuditLogs(100).catch(() => {});
@@ -26,6 +74,51 @@ onMounted(() => {
             </button>
         </div>
 
+        <div class="card bg-base-200 border border-base-content/10 p-3">
+            <div class="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                <input
+                    v-model="searchQuery"
+                    type="search"
+                    aria-label="Search audit log"
+                    placeholder="Search action, instance, actor, or details..."
+                    class="input input-bordered input-sm flex-1"
+                />
+                <div class="flex flex-wrap items-center gap-2">
+                    <select
+                        v-model="actionFilter"
+                        aria-label="Filter by action"
+                        class="select select-bordered select-sm"
+                    >
+                        <option value="all">All actions</option>
+                        <option v-for="action in availableActions" :key="action" :value="action">
+                            {{ action }}
+                        </option>
+                    </select>
+                    <select
+                        v-model="instanceFilter"
+                        aria-label="Filter by instance"
+                        class="select select-bordered select-sm"
+                    >
+                        <option value="all">All instances</option>
+                        <option v-for="slug in availableInstances" :key="slug" :value="slug">
+                            {{ slug }}
+                        </option>
+                    </select>
+                    <button
+                        v-if="hasActiveFilters"
+                        type="button"
+                        class="btn btn-ghost btn-sm"
+                        @click="clearFilters"
+                    >
+                        Clear
+                    </button>
+                </div>
+            </div>
+            <div v-if="hasActiveFilters" class="text-xs opacity-70 mt-2">
+                Showing {{ filteredAuditLogs.length }} of {{ hostStore.auditLogs.length }} events
+            </div>
+        </div>
+
         <div class="card bg-base-200 border border-base-content/10 overflow-x-auto">
             <table class="table table-sm">
                 <thead>
@@ -41,7 +134,10 @@ onMounted(() => {
                     <tr v-if="hostStore.auditLogs.length === 0">
                         <td colspan="5" class="text-center py-8 opacity-60">No audit events recorded yet.</td>
                     </tr>
-                    <tr v-for="item in hostStore.auditLogs" :key="item.id">
+                    <tr v-else-if="filteredAuditLogs.length === 0">
+                        <td colspan="5" class="text-center py-8 opacity-60">No audit events match your filters.</td>
+                    </tr>
+                    <tr v-for="item in filteredAuditLogs" :key="item.id">
                         <td class="font-mono text-xs whitespace-nowrap">{{ item.created }}</td>
                         <td class="font-mono text-xs font-semibold">{{ item.action }}</td>
                         <td class="font-mono text-xs">{{ item.instanceSlug || '—' }}</td>

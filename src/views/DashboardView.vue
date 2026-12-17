@@ -17,6 +17,45 @@ const createSubmitting = ref(false);
 const createError = ref('');
 const actionMessage = ref('');
 const dockerError = ref('');
+const searchQuery = ref('');
+const statusFilter = ref('all');
+const versionModeFilter = ref('all');
+
+const hasActiveFilters = computed(
+    () => searchQuery.value.trim() !== '' || statusFilter.value !== 'all' || versionModeFilter.value !== 'all'
+);
+
+const filteredInstances = computed(() => {
+    const q = searchQuery.value.trim().toLowerCase();
+    return hostStore.instances.filter((inst) => {
+        if (statusFilter.value !== 'all' && inst.status !== statusFilter.value) {
+            return false;
+        }
+        if (versionModeFilter.value !== 'all' && inst.versionMode !== versionModeFilter.value) {
+            return false;
+        }
+        if (!q) return true;
+        const haystack = [
+            inst.name,
+            inst.slug,
+            inst.description,
+            inst.npmDomain,
+            inst.port != null ? String(inst.port) : '',
+            inst.resolvedVersion,
+            inst.pinnedVersion,
+        ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+        return haystack.includes(q);
+    });
+});
+
+function clearInstanceFilters() {
+    searchQuery.value = '';
+    statusFilter.value = 'all';
+    versionModeFilter.value = 'all';
+}
 
 const selectedSlug = computed(() => (typeof route.query.project === 'string' ? route.query.project : ''));
 const activeTab = computed(() => {
@@ -317,9 +356,68 @@ async function handleUpdateDockerImage() {
             </div>
         </div>
 
-        <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <article
-                v-for="inst in hostStore.instances"
+        <template v-else>
+            <div class="card bg-base-200 border border-base-content/10 p-3">
+                <div class="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                    <input
+                        v-model="searchQuery"
+                        type="search"
+                        aria-label="Search instances"
+                        placeholder="Search by name, slug, port, domain, or description..."
+                        class="input input-bordered input-sm flex-1"
+                    />
+                    <div class="flex flex-wrap items-center gap-2">
+                        <select
+                            v-model="statusFilter"
+                            aria-label="Filter by status"
+                            class="select select-bordered select-sm"
+                        >
+                            <option value="all">All statuses</option>
+                            <option value="running">Running</option>
+                            <option value="stopped">Stopped</option>
+                            <option value="starting">Starting</option>
+                            <option value="error">Error</option>
+                        </select>
+                        <select
+                            v-model="versionModeFilter"
+                            aria-label="Filter by version mode"
+                            class="select select-bordered select-sm"
+                        >
+                            <option value="all">All modes</option>
+                            <option value="latest">Latest</option>
+                            <option value="pinned">Pinned</option>
+                        </select>
+                        <button
+                            v-if="hasActiveFilters"
+                            type="button"
+                            class="btn btn-ghost btn-sm"
+                            @click="clearInstanceFilters"
+                        >
+                            Clear
+                        </button>
+                    </div>
+                </div>
+                <div v-if="hasActiveFilters" class="text-xs opacity-70 mt-2">
+                    Showing {{ filteredInstances.length }} of {{ hostStore.instances.length }} instances
+                </div>
+            </div>
+
+            <div
+                v-if="filteredInstances.length === 0"
+                class="card bg-base-200 border border-dashed border-base-content/20 text-center py-10 px-6"
+            >
+                <h2 class="text-base font-semibold">No matching instances</h2>
+                <p class="text-sm opacity-70 mt-1">Try adjusting your search or filter criteria.</p>
+                <div class="mt-3">
+                    <button type="button" class="btn btn-outline btn-sm" @click="clearInstanceFilters">
+                        Clear Filters
+                    </button>
+                </div>
+            </div>
+
+            <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <article
+                    v-for="inst in filteredInstances"
                 :key="inst.slug"
                 class="card bg-base-200 border border-base-content/10 hover:border-primary/40 transition-colors"
             >
@@ -420,7 +518,8 @@ async function handleUpdateDockerImage() {
                     </div>
                 </div>
             </article>
-        </div>
+            </div>
+        </template>
 
         <CreateInstanceModal
             :open="createModalOpen"
