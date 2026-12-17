@@ -125,7 +125,7 @@ function handleSubmit() {
                     </div>
                 </div>
 
-                <div class="divider text-xs opacity-60 my-2">Optional Initial Superuser</div>
+                <div class="divider text-xs opacity-60 my-2">Initial Superuser (defaults to control-panel credentials if blank)</div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div class="form-control">
@@ -133,7 +133,7 @@ function handleSubmit() {
                         <input
                             v-model="superuserEmail"
                             type="email"
-                            placeholder="admin@example.com"
+                            placeholder="Default if blank"
                             class="input input-bordered input-sm w-full bg-base-100"
                         />
                     </div>
@@ -143,7 +143,7 @@ function handleSubmit() {
                             v-model="superuserPassword"
                             type="password"
                             minlength="10"
-                            placeholder="Optional"
+                            placeholder="Default if blank"
                             class="input input-bordered input-sm w-full bg-base-100"
                         />
                     </div>

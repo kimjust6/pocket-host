@@ -150,6 +150,11 @@ function handleHttpProxy(req, res, targetPort) {
     req.pipe(proxyReq);
 }
 
+function isBlockedControlProxyPath(pathname) {
+    const clean = String(pathname || "");
+    return clean === "/api/host/internal" || clean.startsWith("/api/host/internal/");
+}
+
 /**
  * Start the external reverse proxy + SSE log stream + healthz server on `config.port`.
  * @param {Object} config
@@ -177,6 +182,12 @@ function startProxyServer(config, processManager) {
         const target = resolveProxyTarget(req.headers.host, config, processManager);
         if (target.unavailable) {
             sendUnavailableResponse(req, res, target.slug);
+            return;
+        }
+
+        if (target.kind === "control" && isBlockedControlProxyPath(reqUrl.pathname)) {
+            res.writeHead(403, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Forbidden: internal supervisor endpoint." }));
             return;
         }
 
@@ -231,8 +242,9 @@ function startProxyServer(config, processManager) {
 
     // Pipe WebSocket upgrades transparently to control panel or target instance
     server.on("upgrade", (req, clientSocket, head) => {
+        const reqUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
         const target = resolveProxyTarget(req.headers.host, config, processManager);
-        if (target.unavailable || !target.targetPort) {
+        if (target.unavailable || !target.targetPort || (target.kind === "control" && isBlockedControlProxyPath(reqUrl.pathname))) {
             clientSocket.destroy();
             return;
         }
@@ -263,6 +275,7 @@ function startProxyServer(config, processManager) {
 
 module.exports = {
     resolveProxyTarget,
+    isBlockedControlProxyPath,
     renderNotFoundPage,
     sendUnavailableResponse,
     startProxyServer,

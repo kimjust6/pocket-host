@@ -4,6 +4,10 @@ const path = require("node:path");
 const { spawn, execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { resolveSafeInstanceDir } = require("./config.js");
+const {
+    DEFAULT_INSTANCE_ADMIN_EMAIL,
+    DEFAULT_INSTANCE_ADMIN_PASSWORD,
+} = require("../pb_hooks/utils/constants.js");
 
 const execFileAsync = promisify(execFile);
 const MAX_LOG_LINES = 500;
@@ -124,7 +128,13 @@ function createProcessManager(config, versionManager) {
         } catch (_) {}
     }
 
-    async function createInstanceSuperuser(binPath, pbDataDir, email, password) {
+    function resolveDefaultSuperuserCredentials() {
+        const email = String(config.adminEmail || DEFAULT_INSTANCE_ADMIN_EMAIL).trim();
+        const password = String(config.adminPassword || DEFAULT_INSTANCE_ADMIN_PASSWORD);
+        return { email, password };
+    }
+
+    async function upsertInstanceSuperuser(binPath, pbDataDir, email, password) {
         if (!email || !password) return;
         try {
             await execFileAsync(binPath, ["superuser", "upsert", email, password, `--dir=${pbDataDir}`]);
@@ -133,10 +143,23 @@ function createProcessManager(config, versionManager) {
             try {
                 await execFileAsync(binPath, ["admin", "create", email, password, `--dir=${pbDataDir}`]);
             } catch (legacyErr) {
-                throw new Error(
-                    `Failed to create superuser: ${err?.stderr || err?.message || legacyErr?.message}`
-                );
+                try {
+                    await execFileAsync(binPath, ["admin", "update", email, password, `--dir=${pbDataDir}`]);
+                } catch (_) {
+                    throw new Error(
+                        `Failed to create superuser: ${err?.stderr || err?.message || legacyErr?.message}`
+                    );
+                }
             }
+        }
+    }
+
+    async function deleteInstanceSuperuser(binPath, pbDataDir, email) {
+        if (!email) return;
+        try {
+            await execFileAsync(binPath, ["superuser", "delete", email, `--dir=${pbDataDir}`]);
+        } catch (_) {
+            // Best-effort cleanup when changing superuser email; older PB versions or missing records may not support delete.
         }
     }
 
@@ -376,19 +399,24 @@ function createProcessManager(config, versionManager) {
         const instanceDir = ensureInstanceDirectories(slug);
         const { version, binPath } = await versionManager.ensureVersionInstalled(versionMode, pinnedVersion);
 
-        if (superuserEmail && superuserPassword) {
-            await createInstanceSuperuser(binPath, path.join(instanceDir, "pb_data"), superuserEmail, superuserPassword);
-            appendLog(slug, "system", `Provisioned superuser ${superuserEmail}.`);
+        const defaults = resolveDefaultSuperuserCredentials();
+        const effectiveEmail = String(superuserEmail || defaults.email).trim();
+        const effectivePassword = String(superuserPassword || defaults.password);
+
+        if (effectiveEmail && effectivePassword) {
+            await upsertInstanceSuperuser(binPath, path.join(instanceDir, "pb_data"), effectiveEmail, effectivePassword);
+            appendLog(slug, "system", `Provisioned superuser ${effectiveEmail}.`);
         }
 
         if (startNow) {
-            return startInstance({
+            const started = await startInstance({
                 slug,
                 port,
                 versionMode,
                 pinnedVersion: versionMode === "pinned" ? version : "",
                 envVars,
             });
+            return { ...started, superuserEmail: effectiveEmail };
         }
 
         const snapshot = {
@@ -404,7 +432,41 @@ function createProcessManager(config, versionManager) {
             proc: null,
         };
         runtimes.set(slug, snapshot);
-        return getRuntimeSnapshot(slug);
+        return { ...getRuntimeSnapshot(slug), superuserEmail: effectiveEmail };
+    }
+
+    async function updateInstanceSuperuser({
+        slug,
+        versionMode = "latest",
+        pinnedVersion = "",
+        email,
+        password,
+        previousEmail = "",
+    }) {
+        const cleanEmail = String(email || "").trim();
+        const cleanPassword = String(password || "");
+        const cleanPrev = String(previousEmail || "").trim();
+
+        if (!cleanEmail || !cleanEmail.includes("@") || /\s/.test(cleanEmail)) {
+            throw new Error("A valid superuser email is required.");
+        }
+        if (cleanPassword.length < 10) {
+            throw new Error("Superuser password must be at least 10 characters.");
+        }
+
+        const instanceDir = resolveSafeInstanceDir(config.instancesDir, slug);
+        const pbDataDir = path.join(instanceDir, "pb_data");
+        fs.mkdirSync(pbDataDir, { recursive: true });
+
+        const { binPath } = await versionManager.ensureVersionInstalled(versionMode, pinnedVersion);
+        await upsertInstanceSuperuser(binPath, pbDataDir, cleanEmail, cleanPassword);
+
+        if (cleanPrev && cleanPrev.toLowerCase() !== cleanEmail.toLowerCase()) {
+            await deleteInstanceSuperuser(binPath, pbDataDir, cleanPrev);
+        }
+
+        appendLog(slug, "system", `Updated superuser credentials (${cleanEmail}).`);
+        return { ok: true, slug, superuserEmail: cleanEmail };
     }
 
     async function restartInstance(opts) {
@@ -600,6 +662,7 @@ function createProcessManager(config, versionManager) {
         startControlPlane,
         reconcileBootInstances,
         createInstance,
+        updateInstanceSuperuser,
         startInstance,
         stopInstance,
         restartInstance,

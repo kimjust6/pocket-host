@@ -239,6 +239,7 @@ async function handleUpgradeAll() {
                         <div>
                             <h2 class="font-bold text-lg text-base-content">{{ inst.name }}</h2>
                             <p class="text-xs font-mono opacity-70">/data/instances/{{ inst.slug }} · :{{ inst.port }}</p>
+                            <p v-if="inst.description" class="text-xs opacity-75 mt-1 line-clamp-2">{{ inst.description }}</p>
                         </div>
                         <span class="badge badge-sm uppercase font-semibold" :class="statusBadgeClass(inst.status)">
                             {{ inst.status }}

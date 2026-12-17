@@ -205,6 +205,7 @@ function serializeInstanceRecord(record) {
     return {
         id: record?.id || get("id", ""),
         name: String(get("name", "")),
+        description: String(get("description", "")),
         slug: String(get("slug", "")),
         port: Number(get("port", 0)),
         versionMode: String(get("versionMode", "latest")),
@@ -212,6 +213,7 @@ function serializeInstanceRecord(record) {
         resolvedVersion: String(get("resolvedVersion", "")),
         autostart: Boolean(get("autostart", true)),
         envVars: parseEnvVarsField(get("envVars", {})),
+        superuserEmail: String(get("superuserEmail", "")),
         npmProxyHostId: Number(get("npmProxyHostId", 0)) || 0,
         npmDomain: String(get("npmDomain", "")),
         status: String(get("status", "stopped")),

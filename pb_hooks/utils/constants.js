@@ -29,6 +29,8 @@ const INSTANCE_STATUSES = ["stopped", "starting", "running", "error"];
 const DEFAULT_SUPERVISOR_PORT = 8091;
 const DEFAULT_INSTANCE_PORT_START = 18000;
 const DEFAULT_INSTANCE_PORT_END = 18999;
+const DEFAULT_INSTANCE_ADMIN_EMAIL = "admin@pockethost.local";
+const DEFAULT_INSTANCE_ADMIN_PASSWORD = "changeme123456";
 
 const SITE_NAVIGATION = [
     { title: "Instances", url: "/" },
@@ -51,5 +53,7 @@ module.exports = {
     DEFAULT_SUPERVISOR_PORT,
     DEFAULT_INSTANCE_PORT_START,
     DEFAULT_INSTANCE_PORT_END,
+    DEFAULT_INSTANCE_ADMIN_EMAIL,
+    DEFAULT_INSTANCE_ADMIN_PASSWORD,
     SITE_NAVIGATION,
 };

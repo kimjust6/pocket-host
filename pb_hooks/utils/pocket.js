@@ -80,6 +80,7 @@ function createInstanceRecord(input) {
     const collection = $app.findCollectionByNameOrId(POCKET_COLLECTION_INSTANCES);
     const record = new Record(collection);
     record.set("name", input.name);
+    record.set("description", input.description || "");
     record.set("slug", input.slug);
     record.set("port", input.port);
     record.set("versionMode", input.versionMode);
@@ -87,6 +88,7 @@ function createInstanceRecord(input) {
     record.set("resolvedVersion", input.resolvedVersion || "");
     record.set("autostart", input.autostart !== false);
     record.set("envVars", input.envVars || {});
+    record.set("superuserEmail", input.superuserEmail || "");
     record.set("status", input.status || "stopped");
     record.set("lastError", "");
     $app.save(record);
@@ -102,11 +104,13 @@ function createInstanceRecord(input) {
 function updateInstanceRecord(record, patch = {}) {
     const allowed = [
         "name",
+        "description",
         "versionMode",
         "pinnedVersion",
         "resolvedVersion",
         "autostart",
         "envVars",
+        "superuserEmail",
         "npmProxyHostId",
         "npmDomain",
         "status",

@@ -118,6 +118,25 @@ export const useHostStore = defineStore('host', () => {
         }
     }
 
+    async function updateInstanceSuperuser(slug, payload) {
+        setSlugBusy(slug, true);
+        error.value = '';
+        try {
+            const res = await hostApi.updateInstanceSuperuser(slug, payload);
+            if (res?.superuserEmail) {
+                instances.value = instances.value.map((i) =>
+                    i.slug === slug ? { ...i, superuserEmail: res.superuserEmail } : i
+                );
+            }
+            return res;
+        } catch (err) {
+            error.value = err.message;
+            throw err;
+        } finally {
+            setSlugBusy(slug, false);
+        }
+    }
+
     async function deleteInstance(slug, deleteFiles = true) {
         setSlugBusy(slug, true);
         try {
@@ -195,6 +214,7 @@ export const useHostStore = defineStore('host', () => {
         createInstance,
         runInstanceAction,
         updateInstance,
+        updateInstanceSuperuser,
         backupInstance,
         deleteInstance,
         downloadVersion,

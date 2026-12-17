@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { hostApi } from '../services/hostApi';
 import { useConfigStore } from '../stores/config';
+import { useHostStore } from '../stores/host';
 import { ENV_KEY_REGEX, mergeEnvRows, parseEnvText } from '../utils/envParser';
 
 const props = defineProps({
@@ -15,6 +16,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'update', 'backup', 'delete', 'update:tab', 'domains-updated']);
 
 const configStore = useConfigStore();
+const hostStore = useHostStore();
 const VALID_TABS = ['settings', 'domains', 'logs', 'danger'];
 const activeTab = computed(() => (VALID_TABS.includes(props.tab) ? props.tab : 'settings'));
 
@@ -23,6 +25,7 @@ const logError = ref('');
 const versionMode = ref('latest');
 const pinnedVersion = ref('');
 const autostart = ref(true);
+const description = ref('');
 const envRows = ref([]);
 const envError = ref('');
 const pasteBoxOpen = ref(false);
@@ -30,6 +33,11 @@ const pasteText = ref('');
 const deleteConfirmSlug = ref('');
 const deleteFiles = ref(true);
 const backupMessage = ref('');
+const superuserEmail = ref('');
+const superuserPassword = ref('');
+const superuserSaving = ref(false);
+const superuserError = ref('');
+const superuserSuccess = ref('');
 
 const npmConfigured = ref(false);
 const npmForwardHost = ref('');
@@ -59,6 +67,7 @@ function getSettingsSnapshot() {
         versionMode: versionMode.value,
         pinnedVersion: versionMode.value === 'pinned' ? pinnedVersion.value : '',
         autostart: Boolean(autostart.value),
+        description: String(description.value || '').trim(),
         envRows: envRows.value.map((r) => ({
             key: String(r.key || ''),
             value: r.value == null ? '' : String(r.value),
@@ -342,10 +351,15 @@ watch(
         pasteText.value = '';
         deleteConfirmSlug.value = '';
         backupMessage.value = '';
+        superuserError.value = '';
+        superuserSuccess.value = '';
+        superuserPassword.value = '';
         npmError.value = '';
         npmSuccess.value = '';
         pendingAction.value = null;
         if (!inst) {
+            description.value = '';
+            superuserEmail.value = '';
             linkedProxyHost.value = null;
             settingsBaseline.value = '';
             domainsBaseline.value = '';
@@ -355,7 +369,9 @@ watch(
         versionMode.value = inst.versionMode || 'latest';
         pinnedVersion.value = inst.pinnedVersion || inst.resolvedVersion || props.latestVersion || '';
         autostart.value = Boolean(inst.autostart);
+        description.value = inst.description || '';
         envRows.value = toEnvRows(inst.envVars);
+        superuserEmail.value = inst.superuserEmail || '';
         settingsBaseline.value = getSettingsSnapshot();
         if (activeTab.value === 'domains') {
             loadDomainsForInstance(inst);
@@ -451,12 +467,18 @@ function handleSaveSettings() {
         envVars[key] = val;
     }
 
-    emit('update', props.instance.slug, {
+    const payload = {
         versionMode: versionMode.value,
         pinnedVersion: versionMode.value === 'pinned' ? pinnedVersion.value : '',
         autostart: autostart.value,
         envVars,
-    });
+    };
+    const nextDescription = String(description.value || '').trim();
+    if (nextDescription !== String(props.instance.description || '').trim()) {
+        payload.description = nextDescription;
+    }
+
+    emit('update', props.instance.slug, payload);
     settingsBaseline.value = getSettingsSnapshot();
     return true;
 }
@@ -467,6 +489,34 @@ async function handleBackup() {
     emit('backup', props.instance.slug, (res) => {
         backupMessage.value = res?.backupFile ? `Saved ${res.backupFile}` : 'Backup complete';
     });
+}
+
+async function handleUpdateSuperuser() {
+    if (!props.instance) return;
+    superuserError.value = '';
+    superuserSuccess.value = '';
+
+    const email = String(superuserEmail.value || '').trim();
+    const password = String(superuserPassword.value || '');
+    if (!email || !email.includes('@') || /\s/.test(email)) {
+        superuserError.value = 'Enter a valid superuser email address.';
+        return;
+    }
+    if (password.length < 10) {
+        superuserError.value = 'Password must be at least 10 characters.';
+        return;
+    }
+
+    superuserSaving.value = true;
+    try {
+        await hostStore.updateInstanceSuperuser(props.instance.slug, { email, password });
+        superuserPassword.value = '';
+        superuserSuccess.value = `Updated superuser credentials for ${email}.`;
+    } catch (err) {
+        superuserError.value = err.message || 'Failed to update superuser credentials.';
+    } finally {
+        superuserSaving.value = false;
+    }
 }
 
 function handleDelete() {
@@ -643,6 +693,22 @@ async function handleRemoveDomains() {
                             </div>
                         </div>
 
+                        <!-- Description -->
+                        <div class="form-control">
+                            <label class="label py-1">
+                                <span class="label-text text-xs font-semibold uppercase tracking-wider opacity-80">Description</span>
+                                <span class="label-text-alt text-[11px] opacity-60">{{ description.length }}/1000</span>
+                            </label>
+                            <textarea
+                                v-model="description"
+                                rows="2"
+                                maxlength="1000"
+                                placeholder="Optional notes or purpose for this PocketBase instance..."
+                                aria-label="Instance description"
+                                class="textarea textarea-bordered textarea-sm w-full bg-base-200"
+                            ></textarea>
+                        </div>
+
                         <!-- Environment Variables -->
                         <div class="pt-2 border-t border-base-content/10 space-y-2">
                             <div class="flex items-center justify-between gap-2">
@@ -731,6 +797,59 @@ async function handleRemoveDomains() {
                             </div>
                         </div>
                         <p v-if="backupMessage" class="text-xs text-success font-mono">{{ backupMessage }}</p>
+                    </div>
+                </section>
+
+                <!-- Instance Superuser Credentials -->
+                <section v-show="activeTab === 'settings'" class="card bg-base-100 border border-base-content/10">
+                    <div class="card-body p-4 space-y-3">
+                        <div>
+                            <h3 class="font-semibold text-sm">Superuser Credentials</h3>
+                            <p class="text-[11px] opacity-60">
+                                Modify the PocketBase <code>/_/</code> superuser email (username) and password for this instance.
+                            </p>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div class="form-control">
+                                <label class="label py-1"><span class="label-text text-xs">Superuser Email / Username</span></label>
+                                <input
+                                    v-model="superuserEmail"
+                                    type="email"
+                                    required
+                                    placeholder="admin@pockethost.local"
+                                    aria-label="Instance superuser email"
+                                    class="input input-bordered input-sm w-full bg-base-200"
+                                />
+                            </div>
+                            <div class="form-control">
+                                <label class="label py-1"><span class="label-text text-xs">New Password (10+ chars)</span></label>
+                                <input
+                                    v-model="superuserPassword"
+                                    type="password"
+                                    required
+                                    minlength="10"
+                                    placeholder="Minimum 10 characters"
+                                    aria-label="Instance superuser password"
+                                    class="input input-bordered input-sm w-full bg-base-200"
+                                />
+                            </div>
+                        </div>
+
+                        <p v-if="superuserError" class="text-xs text-error">{{ superuserError }}</p>
+                        <p v-if="superuserSuccess" class="text-xs text-success">{{ superuserSuccess }}</p>
+
+                        <div class="flex justify-end pt-1">
+                            <button
+                                type="button"
+                                class="btn btn-primary btn-sm"
+                                :disabled="busy || superuserSaving"
+                                @click="handleUpdateSuperuser"
+                            >
+                                <span v-if="superuserSaving" class="loading loading-spinner loading-xs"></span>
+                                Update Credentials
+                            </button>
+                        </div>
                     </div>
                 </section>
 

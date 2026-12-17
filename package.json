@@ -1,7 +1,7 @@
 {
   "name": "pocket-host",
   "private": true,
-  "version": "1.0.4",
+  "version": "1.0.5",
   "license": "SEE LICENSE IN LICENSE",
   "description": "Self-hosted, Dockerized multi-instance PocketBase manager built with PocketPages, Vue 3, and a Node.js supervisor.",
   "bin": {

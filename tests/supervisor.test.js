@@ -1,12 +1,13 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
 const { resolveSafeInstanceDir, resolveSafeVersionPaths } = require("../supervisor/config.js");
 const { parseChecksums, createVersionManager, getPlatformTarget } = require("../supervisor/versions.js");
-const { resolveProxyTarget, sendUnavailableResponse } = require("../supervisor/proxy.js");
-const { shouldAutostartOnBoot } = require("../supervisor/processManager.js");
+const { resolveProxyTarget, isBlockedControlProxyPath, sendUnavailableResponse } = require("../supervisor/proxy.js");
+const { shouldAutostartOnBoot, createProcessManager } = require("../supervisor/processManager.js");
 
 describe("supervisor path safety & checksums", () => {
     it("prevents path traversal on instance slugs and versions", () => {
@@ -188,5 +189,84 @@ describe("supervisor path safety & checksums", () => {
         const githubCall = seenHeaders.find((c) => c.url.startsWith("https://api.github.com/"));
         assert.equal(bugstageCall.headers.Authorization, undefined);
         assert.equal(githubCall.headers.Authorization, "Bearer ghp_secret123");
+    });
+
+    it("blocks internal supervisor endpoints on the external control proxy", () => {
+        assert.equal(isBlockedControlProxyPath("/api/host/internal"), true);
+        assert.equal(isBlockedControlProxyPath("/api/host/internal/bootstrap"), true);
+        assert.equal(isBlockedControlProxyPath("/api/host/internal/instances/app1/sync"), true);
+        assert.equal(isBlockedControlProxyPath("/api/host/instances"), false);
+        assert.equal(isBlockedControlProxyPath("/api/host/setup/status"), false);
+    });
+
+    it("provisions default superuser on createInstance and updates/deletes on updateInstanceSuperuser", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pockethost-su-test-"));
+        try {
+            const instancesDir = path.join(tmpRoot, "instances");
+            fs.mkdirSync(instancesDir, { recursive: true });
+            const logFile = path.join(tmpRoot, "pb-calls.log");
+            const fakeBin = path.join(tmpRoot, "pocketbase");
+            fs.writeFileSync(
+                fakeBin,
+                `#!/usr/bin/env node\nconst fs = require("node:fs");\nfs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n`,
+                { mode: 0o755 }
+            );
+
+            const pm = createProcessManager(
+                {
+                    instancesDir,
+                    adminEmail: "default@pockethost.local",
+                    adminPassword: "defaultpassword123",
+                },
+                {
+                    ensureVersionInstalled: async () => ({ version: "0.43.1", binPath: fakeBin }),
+                }
+            );
+
+            const created = await pm.createInstance({
+                slug: "demo-app",
+                port: 18050,
+                startNow: false,
+            });
+            assert.equal(created.superuserEmail, "default@pockethost.local");
+
+            const updated = await pm.updateInstanceSuperuser({
+                slug: "demo-app",
+                email: "newadmin@example.com",
+                password: "newpassword1234",
+                previousEmail: "default@pockethost.local",
+            });
+            assert.equal(updated.superuserEmail, "newadmin@example.com");
+
+            const calls = fs
+                .readFileSync(logFile, "utf8")
+                .trim()
+                .split("\n")
+                .map((line) => JSON.parse(line));
+
+            const pbDataDir = path.join(instancesDir, "demo-app", "pb_data");
+            assert.deepEqual(calls[0], [
+                "superuser",
+                "upsert",
+                "default@pockethost.local",
+                "defaultpassword123",
+                `--dir=${pbDataDir}`,
+            ]);
+            assert.deepEqual(calls[1], [
+                "superuser",
+                "upsert",
+                "newadmin@example.com",
+                "newpassword1234",
+                `--dir=${pbDataDir}`,
+            ]);
+            assert.deepEqual(calls[2], [
+                "superuser",
+                "delete",
+                "default@pockethost.local",
+                `--dir=${pbDataDir}`,
+            ]);
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
     });
 });

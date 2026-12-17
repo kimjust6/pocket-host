@@ -189,11 +189,13 @@ routerAdd("POST", "/api/host/instances", (e) => {
 
     const autostart = body.autostart !== false;
     const startNow = body.startNow !== false;
+    const description = typeof body.description === "string" ? body.description.trim().slice(0, 1000) : "";
 
     let record;
     try {
         record = createInstanceRecord({
             name,
+            description,
             slug: slugCheck.slug,
             port,
             versionMode: versionCheck.versionMode,
@@ -238,6 +240,7 @@ routerAdd("POST", "/api/host/instances", (e) => {
         status: runtime.status || (startNow ? "running" : "stopped"),
         resolvedVersion: runtime.resolvedVersion || versionCheck.pinnedVersion,
         lastStartedAt: runtime.startedAt || "",
+        superuserEmail: runtime.superuserEmail || superuserEmail || "",
     });
 
     recordAuditLog(
@@ -290,6 +293,9 @@ routerAdd("PATCH", "/api/host/instances/{slug}", (e) => {
     };
     if (typeof body.name === "string" && body.name.trim()) {
         patch.name = body.name.trim().slice(0, 80);
+    }
+    if (typeof body.description === "string") {
+        patch.description = body.description.trim().slice(0, 1000);
     }
     if (typeof body.autostart === "boolean") {
         patch.autostart = body.autostart;
@@ -367,6 +373,49 @@ routerAdd("POST", "/api/host/instances/{slug}/{action}", (e) => {
             }
             recordAuditLog("instance.backup", slug, `Created backup ${supRes.data?.backupFile || ""}`, getActorEmail(e));
             return e.json(200, supRes.data || { ok: true });
+        }
+        if (action === "superuser") {
+            const { readJsonBody } = require(`${__hooks}/utils/http.js`);
+            const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
+            const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
+            const slug = e.request.pathValue("slug");
+            const record = findInstanceBySlug(slug);
+            if (!record) {
+                return e.json(404, { error: "Instance not found." });
+            }
+
+            const body = readJsonBody(e);
+            const email = String(body.email || "").trim();
+            const password = String(body.password || "");
+            if (!email || !email.includes("@") || /\s/.test(email)) {
+                return e.json(400, { error: "A valid superuser email address is required." });
+            }
+            if (password.length < 10) {
+                return e.json(400, { error: "Superuser password must be at least 10 characters." });
+            }
+
+            const previousEmail = record.getString("superuserEmail");
+            const supRes = callSupervisor(
+                "POST",
+                `/internal/instances/${encodeURIComponent(slug)}/superuser`,
+                {
+                    versionMode: record.getString("versionMode"),
+                    pinnedVersion: record.getString("pinnedVersion"),
+                    email,
+                    password,
+                    previousEmail,
+                },
+                60
+            );
+            if (!supRes.ok) {
+                return e.json(supRes.status || 502, {
+                    error: supRes.data?.error || "Failed to update instance superuser.",
+                });
+            }
+
+            updateInstanceRecord(record, { superuserEmail: email });
+            recordAuditLog("instance.superuser", slug, `Updated superuser (${email})`, getActorEmail(e));
+            return e.json(200, { ok: true, superuserEmail: email });
         }
         return e.json(404, { error: "Unknown instance action." });
     }

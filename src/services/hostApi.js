@@ -120,6 +120,12 @@ export const hostApi = {
             body: JSON.stringify({}),
         });
     },
+    updateInstanceSuperuser(slug, payload) {
+        return apiRequest(`/api/host/instances/${encodeURIComponent(slug)}/superuser`, {
+            method: 'POST',
+            body: JSON.stringify(payload),
+        });
+    },
     listVersions(refresh = false) {
         if (refresh) {
             return apiRequest('/api/host/versions/refresh', {

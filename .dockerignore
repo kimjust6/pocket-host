@@ -2,13 +2,16 @@
 .gitignore
 .env
 .env.*
+*.env
 **/.env
 **/.env.*
 **/.pockethostrc*
 *.pem
 *.key
 node_modules
+**/node_modules
 pb_data
+**/pb_data
 data
 pb_migrations/*.db*
 tests
