@@ -1,5 +1,7 @@
 const http = require("node:http");
 const net = require("node:net");
+const path = require("node:path");
+const { SLUG_REGEX } = require("../pb_hooks/utils/constants.js");
 
 const DEFAULT_CONTROL_SUBDOMAINS = new Set(["host", "www", "pocket"]);
 
@@ -95,8 +97,16 @@ function renderNotFoundPage(slug) {
 `;
 }
 
+function safeParseRequestUrl(rawUrl) {
+    try {
+        return new URL(String(rawUrl || "/"), "http://localhost");
+    } catch (_) {
+        return null;
+    }
+}
+
 function sendUnavailableResponse(req, res, slug) {
-    const reqUrl = new URL(req.url || "/", `http://${req.headers?.host || "localhost"}`);
+    const reqUrl = safeParseRequestUrl(req.url) || new URL("/", "http://localhost");
     const accept = String(req.headers?.accept || "");
     const wantsJson = reqUrl.pathname.startsWith("/api/") || (accept.includes("application/json") && !accept.includes("text/html"));
 
@@ -151,8 +161,20 @@ function handleHttpProxy(req, res, targetPort) {
 }
 
 function isBlockedControlProxyPath(pathname) {
-    const clean = String(pathname || "");
-    return clean === "/api/host/internal" || clean.startsWith("/api/host/internal/");
+    let decoded = String(pathname || "");
+    try {
+        for (let i = 0; i < 2; i++) {
+            const next = decodeURIComponent(decoded);
+            if (next === decoded) break;
+            decoded = next;
+        }
+    } catch (_) {
+        // Fail closed on malformed percent-encoding
+        return true;
+    }
+    const collapsed = decoded.replace(/\\+/g, "/").replace(/\/+/g, "/");
+    const normalized = path.posix.normalize(collapsed).toLowerCase();
+    return normalized === "/api/host/internal" || normalized.startsWith("/api/host/internal/");
 }
 
 /**
@@ -163,7 +185,12 @@ function isBlockedControlProxyPath(pathname) {
  */
 function startProxyServer(config, processManager) {
     const server = http.createServer(async (req, res) => {
-        const reqUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+        const reqUrl = safeParseRequestUrl(req.url);
+        if (!reqUrl) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Malformed request URL." }));
+            return;
+        }
 
         if (reqUrl.pathname === "/healthz") {
             try {
@@ -199,7 +226,19 @@ function startProxyServer(config, processManager) {
             reqUrl.pathname.match(/^\/api\/host\/instances\/([^/]+)\/logs$/);
 
         if (logMatch) {
-            const slug = decodeURIComponent(logMatch[1]);
+            let slug = "";
+            try {
+                slug = decodeURIComponent(logMatch[1]).trim().toLowerCase();
+            } catch (_) {
+                res.writeHead(400, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ error: "Invalid instance slug encoding." }));
+                return;
+            }
+            if (!SLUG_REGEX.test(slug)) {
+                res.writeHead(400, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ error: "Invalid instance slug." }));
+                return;
+            }
             const authHeader = String(req.headers.authorization || "");
             const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
             const token = bearer || String(reqUrl.searchParams.get("token") || "").trim();
@@ -242,7 +281,11 @@ function startProxyServer(config, processManager) {
 
     // Pipe WebSocket upgrades transparently to control panel or target instance
     server.on("upgrade", (req, clientSocket, head) => {
-        const reqUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+        const reqUrl = safeParseRequestUrl(req.url);
+        if (!reqUrl) {
+            clientSocket.destroy();
+            return;
+        }
         const target = resolveProxyTarget(req.headers.host, config, processManager);
         if (target.unavailable || !target.targetPort || (target.kind === "control" && isBlockedControlProxyPath(reqUrl.pathname))) {
             clientSocket.destroy();

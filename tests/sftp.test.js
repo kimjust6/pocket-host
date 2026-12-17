@@ -72,4 +72,30 @@ describe("embedded SFTP server", () => {
             fs.rmSync(tmpRoot, { recursive: true, force: true });
         }
     });
+
+    it("blocks symlink escapes outside the instance jail and into pb_data", () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ph-sftp-symlink-"));
+        try {
+            const instancesDir = path.join(tmpRoot, "instances");
+            const appDir = path.join(instancesDir, "demo-app");
+            const outsideDir = path.join(tmpRoot, "outside");
+            fs.mkdirSync(path.join(appDir, "pb_hooks"), { recursive: true });
+            fs.mkdirSync(path.join(appDir, "pb_data"), { recursive: true });
+            fs.mkdirSync(outsideDir, { recursive: true });
+            fs.writeFileSync(path.join(outsideDir, "secret.txt"), "top-secret");
+
+            fs.symlinkSync(outsideDir, path.join(appDir, "pb_hooks", "escape-dir"));
+            fs.symlinkSync(path.join(appDir, "pb_data"), path.join(appDir, "pb_hooks", "pbdata-link"));
+
+            assert.throws(() => resolveSftpPath(instancesDir, "/demo-app/pb_hooks/escape-dir/secret.txt"));
+            assert.throws(() =>
+                resolveSftpPath(instancesDir, "/demo-app/pb_hooks/pbdata-link/data.db", {
+                    writeIntent: true,
+                    allowPbDataWrite: false,
+                })
+            );
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
 });

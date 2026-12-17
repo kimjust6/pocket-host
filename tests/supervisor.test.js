@@ -191,10 +191,15 @@ describe("supervisor path safety & checksums", () => {
         assert.equal(githubCall.headers.Authorization, "Bearer ghp_secret123");
     });
 
-    it("blocks internal supervisor endpoints on the external control proxy", () => {
+    it("blocks internal supervisor endpoints on the external control proxy (including encoded/normalized variants)", () => {
         assert.equal(isBlockedControlProxyPath("/api/host/internal"), true);
         assert.equal(isBlockedControlProxyPath("/api/host/internal/bootstrap"), true);
         assert.equal(isBlockedControlProxyPath("/api/host/internal/instances/app1/sync"), true);
+        assert.equal(isBlockedControlProxyPath("//api/host/internal/bootstrap"), true);
+        assert.equal(isBlockedControlProxyPath("/api/host//internal/bootstrap"), true);
+        assert.equal(isBlockedControlProxyPath("/api/host/%69nternal/bootstrap"), true);
+        assert.equal(isBlockedControlProxyPath("/api/host/foo/../internal/bootstrap"), true);
+        assert.equal(isBlockedControlProxyPath("/api/host/%ZZ"), true);
         assert.equal(isBlockedControlProxyPath("/api/host/instances"), false);
         assert.equal(isBlockedControlProxyPath("/api/host/setup/status"), false);
     });
@@ -265,6 +270,36 @@ describe("supervisor path safety & checksums", () => {
                 "default@pockethost.local",
                 `--dir=${pbDataDir}`,
             ]);
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    });
+
+    it("does not provision hardcoded default superuser credentials when ADMIN_EMAIL/ADMIN_PASSWORD are unset", async () => {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pockethost-no-default-su-"));
+        try {
+            const instancesDir = path.join(tmpRoot, "instances");
+            fs.mkdirSync(instancesDir, { recursive: true });
+            const logFile = path.join(tmpRoot, "pb-calls.log");
+            const fakeBin = path.join(tmpRoot, "pocketbase");
+            fs.writeFileSync(
+                fakeBin,
+                `#!/usr/bin/env node\nconst fs = require("node:fs");\nfs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n`,
+                { mode: 0o755 }
+            );
+
+            const pm = createProcessManager(
+                { instancesDir, adminEmail: "", adminPassword: "" },
+                { ensureVersionInstalled: async () => ({ version: "0.43.1", binPath: fakeBin }) }
+            );
+
+            const created = await pm.createInstance({
+                slug: "no-default-app",
+                port: 18051,
+                startNow: false,
+            });
+            assert.equal(created.superuserEmail, "");
+            assert.equal(fs.existsSync(logFile), false);
         } finally {
             fs.rmSync(tmpRoot, { recursive: true, force: true });
         }

@@ -77,6 +77,41 @@ function resolveSftpPath(instancesDir, rawRemotePath, opts = {}) {
         throw new Error(`Path traversal rejected: "${rawRemotePath}"`);
     }
 
+    // Enforce realpath containment to block symlink-based escapes out of the instance jail
+    if (fs.existsSync(instanceDir)) {
+        const realInstanceDir = fs.realpathSync(instanceDir);
+        let probe = fsPath;
+        while (!fs.existsSync(probe)) {
+            const parent = path.dirname(probe);
+            if (parent === probe) break;
+            probe = parent;
+        }
+        if (fs.existsSync(probe)) {
+            const realProbe = fs.realpathSync(probe);
+            if (realProbe !== realInstanceDir && !realProbe.startsWith(realInstanceDir + path.sep)) {
+                throw new Error(`Path traversal rejected: "${rawRemotePath}"`);
+            }
+            if (opts.writeIntent && !opts.allowPbDataWrite) {
+                const realPbDataDir = path.join(realInstanceDir, "pb_data");
+                if (realProbe === realPbDataDir || realProbe.startsWith(realPbDataDir + path.sep)) {
+                    throw new Error("Writing or deleting inside pb_data/ via SFTP is blocked to protect live SQLite files.");
+                }
+            }
+        }
+        if (!opts.lstat && fs.existsSync(fsPath)) {
+            const realTarget = fs.realpathSync(fsPath);
+            if (realTarget !== realInstanceDir && !realTarget.startsWith(realInstanceDir + path.sep)) {
+                throw new Error(`Path traversal rejected: "${rawRemotePath}"`);
+            }
+            if (opts.writeIntent && !opts.allowPbDataWrite) {
+                const realPbDataDir = path.join(realInstanceDir, "pb_data");
+                if (realTarget === realPbDataDir || realTarget.startsWith(realPbDataDir + path.sep)) {
+                    throw new Error("Writing or deleting inside pb_data/ via SFTP is blocked to protect live SQLite files.");
+                }
+            }
+        }
+    }
+
     if (opts.writeIntent && !opts.allowPbDataWrite) {
         const topSubdir = parts[1] || "";
         if (topSubdir === "pb_data") {
@@ -138,6 +173,19 @@ function startSftpServer(config) {
     const hostKey = ensureHostKey(config.sftpHostKeyPath);
 
     const server = new Server({ hostKeys: [hostKey] }, (client) => {
+        let failedAuthAttempts = 0;
+        const MAX_AUTH_ATTEMPTS = 5;
+
+        const rejectAuth = (ctx) => {
+            failedAuthAttempts += 1;
+            ctx.reject(["password", "publickey"]);
+            if (failedAuthAttempts >= MAX_AUTH_ATTEMPTS) {
+                try {
+                    client.end();
+                } catch (_) {}
+            }
+        };
+
         client.on("authentication", async (ctx) => {
             try {
                 if (ctx.method === "password") {
@@ -151,7 +199,7 @@ function startSftpServer(config) {
                     }
                     const ok = await verifyControlSuperuser(config.controlPort, ctx.username, ctx.password);
                     if (ok) return ctx.accept();
-                    return ctx.reject(["password", "publickey"]);
+                    return rejectAuth(ctx);
                 }
 
                 if (ctx.method === "publickey") {
@@ -171,12 +219,12 @@ function startSftpServer(config) {
                             }
                         }
                     }
-                    return ctx.reject(["password", "publickey"]);
+                    return rejectAuth(ctx);
                 }
 
-                return ctx.reject(["password", "publickey"]);
+                return rejectAuth(ctx);
             } catch (_) {
-                return ctx.reject(["password", "publickey"]);
+                return rejectAuth(ctx);
             }
         });
 
@@ -239,7 +287,7 @@ function startSftpServer(config) {
 
                     const handleStat = (followLinks) => (reqId, reqPath) => {
                         try {
-                            const resolved = resolveSftpPath(config.instancesDir, reqPath);
+                            const resolved = resolveSftpPath(config.instancesDir, reqPath, { lstat: !followLinks });
                             const stat = followLinks ? fs.statSync(resolved.fsPath) : fs.lstatSync(resolved.fsPath);
                             sftp.attrs(reqId, toSftpAttrs(stat));
                         } catch (err) {
@@ -352,7 +400,8 @@ function startSftpServer(config) {
                         const found = getHandle(openFiles, handleBuf);
                         if (!found) return sftp.status(reqId, STATUS_CODE.FAILURE);
                         try {
-                            const buf = Buffer.alloc(Math.min(length, 256 * 1024));
+                            const safeLen = Math.max(0, Math.min(Number(length) || 0, 256 * 1024));
+                            const buf = Buffer.alloc(safeLen);
                             const bytesRead = fs.readSync(found.value, buf, 0, buf.length, offset);
                             if (bytesRead === 0) {
                                 return sftp.status(reqId, STATUS_CODE.EOF);

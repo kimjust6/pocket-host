@@ -20,14 +20,29 @@ function sendJson(res, status, payload) {
     res.end(body);
 }
 
+const MAX_IPC_BODY_BYTES = 2 * 1024 * 1024;
+
 async function readJson(req) {
     const chunks = [];
+    let totalBytes = 0;
     for await (const chunk of req) {
+        totalBytes += chunk.length;
+        if (totalBytes > MAX_IPC_BODY_BYTES) {
+            const err = new Error("IPC request body too large.");
+            err.statusCode = 413;
+            throw err;
+        }
         chunks.push(chunk);
     }
     const raw = Buffer.concat(chunks).toString("utf8").trim();
     if (!raw) return {};
-    return JSON.parse(raw);
+    try {
+        return JSON.parse(raw);
+    } catch (_) {
+        const err = new Error("Invalid JSON request body.");
+        err.statusCode = 400;
+        throw err;
+    }
 }
 
 /**
@@ -207,7 +222,8 @@ function startIpcServer(config, processManager, versionManager) {
 
             return sendJson(res, 404, { error: "Unknown IPC endpoint." });
         } catch (err) {
-            return sendJson(res, 500, { error: err?.message || "Supervisor internal error." });
+            const status = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+            return sendJson(res, status, { error: err?.message || "Supervisor internal error." });
         }
     });
 

@@ -4,10 +4,6 @@ const path = require("node:path");
 const { spawn, execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { resolveSafeInstanceDir } = require("./config.js");
-const {
-    DEFAULT_INSTANCE_ADMIN_EMAIL,
-    DEFAULT_INSTANCE_ADMIN_PASSWORD,
-} = require("../pb_hooks/utils/constants.js");
 
 const execFileAsync = promisify(execFile);
 const MAX_LOG_LINES = 500;
@@ -129,8 +125,11 @@ function createProcessManager(config, versionManager) {
     }
 
     function resolveDefaultSuperuserCredentials() {
-        const email = String(config.adminEmail || DEFAULT_INSTANCE_ADMIN_EMAIL).trim();
-        const password = String(config.adminPassword || DEFAULT_INSTANCE_ADMIN_PASSWORD);
+        const email = String(config.adminEmail || "").trim();
+        const password = String(config.adminPassword || "");
+        if (!email || !password) {
+            return { email: "", password: "" };
+        }
         return { email, password };
     }
 

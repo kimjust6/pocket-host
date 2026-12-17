@@ -12,7 +12,43 @@ function createNpmClient(deps = {}) {
         if (!/^https?:\/\/.+/i.test(cleaned)) {
             throw new Error("NPM URL must start with http:// or https://");
         }
+        let parsed;
+        try {
+            parsed = new URL(cleaned);
+        } catch (_) {
+            throw new Error("NPM URL is malformed.");
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            throw new Error("NPM URL must use http:// or https://");
+        }
+        if (parsed.username || parsed.password) {
+            throw new Error("NPM URL must not contain embedded credentials.");
+        }
+        const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+        if (
+            host === "169.254.169.254" ||
+            host.startsWith("169.254.") ||
+            host === "metadata.google.internal" ||
+            host.startsWith("fe80:")
+        ) {
+            throw new Error("NPM URL cannot target link-local or cloud metadata addresses.");
+        }
+        const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "::1";
+        const effectivePort = Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
+        const blockedPorts = new Set([
+            Number(process.env.CONTROL_PORT) || 8090,
+            Number(process.env.SUPERVISOR_PORT) || 8091,
+        ]);
+        if (isLoopback && blockedPorts.has(effectivePort)) {
+            throw new Error("NPM URL cannot target internal PocketHost control or supervisor ports.");
+        }
         return cleaned;
+    }
+
+    function withTimeoutSignal(ms = 15000) {
+        return typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+            ? { signal: AbortSignal.timeout(ms) }
+            : {};
     }
 
     function normalizeProxyHostPayload(input = {}) {
@@ -82,6 +118,7 @@ function createNpmClient(deps = {}) {
                 method: "POST",
                 headers: { "Content-Type": "application/json", Accept: "application/json" },
                 body: JSON.stringify({ identity, secret }),
+                ...withTimeoutSignal(15000),
             });
             const data = await res.json().catch(() => null);
             if (!res.ok || !data?.token) {
@@ -114,6 +151,7 @@ function createNpmClient(deps = {}) {
                     ...(body !== null ? { "Content-Type": "application/json" } : {}),
                 },
                 ...(body !== null ? { body: JSON.stringify(body) } : {}),
+                ...withTimeoutSignal(15000),
             });
 
         let res = await doFetch(token);

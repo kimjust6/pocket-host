@@ -43,7 +43,7 @@ routerAdd("POST", "/api/host/setup", (e) => {
     const email = String(body.email || "").trim();
     const password = String(body.password || "");
 
-    if (!email || !email.includes("@")) {
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return e.json(400, { error: "A valid email address is required." });
     }
     if (password.length < 10) {
@@ -174,7 +174,7 @@ routerAdd("POST", "/api/host/instances", (e) => {
 
     const superuserEmail = String(body.superuserEmail || "").trim();
     const superuserPassword = String(body.superuserPassword || "");
-    if ((superuserEmail || superuserPassword) && (!superuserEmail.includes("@") || superuserPassword.length < 10)) {
+    if ((superuserEmail || superuserPassword) && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(superuserEmail) || superuserPassword.length < 10)) {
         return e.json(400, {
             error: "If creating an initial instance superuser, provide a valid email and >=10 char password.",
         });
@@ -264,6 +264,7 @@ routerAdd("PATCH", "/api/host/instances/{slug}", (e) => {
 
     const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
     const {
+        validateSlug,
         validateVersionSelection,
         validateEnvVars,
         parseEnvVarsField,
@@ -272,7 +273,11 @@ routerAdd("PATCH", "/api/host/instances/{slug}", (e) => {
     } = require(`${__hooks}/utils/instances.js`);
     const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
 
-    const slug = e.request.pathValue("slug");
+    const slugCheck = validateSlug(e.request.pathValue("slug"));
+    if (!slugCheck.valid) {
+        return e.json(400, { error: slugCheck.error });
+    }
+    const slug = slugCheck.slug;
     const record = findInstanceBySlug(slug);
     if (!record) {
         return e.json(404, { error: "Instance not found." });
@@ -358,12 +363,19 @@ routerAdd("POST", "/api/host/instances/{slug}/{action}", (e) => {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
 
+    const { validateSlug, parseEnvVarsField, serializeInstanceRecord, mergeRuntimeState } = require(`${__hooks}/utils/instances.js`);
+    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
+
+    const slugCheck = validateSlug(e.request.pathValue("slug"));
+    if (!slugCheck.valid) {
+        return e.json(400, { error: slugCheck.error });
+    }
+    const slug = slugCheck.slug;
     const action = e.request.pathValue("action");
     if (action !== "start" && action !== "stop" && action !== "restart") {
         if (action === "backup") {
             const { findInstanceBySlug, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
             const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
-            const slug = e.request.pathValue("slug");
             if (!findInstanceBySlug(slug)) {
                 return e.json(404, { error: "Instance not found." });
             }
@@ -378,7 +390,6 @@ routerAdd("POST", "/api/host/instances/{slug}/{action}", (e) => {
             const { readJsonBody } = require(`${__hooks}/utils/http.js`);
             const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
             const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
-            const slug = e.request.pathValue("slug");
             const record = findInstanceBySlug(slug);
             if (!record) {
                 return e.json(404, { error: "Instance not found." });
@@ -387,7 +398,7 @@ routerAdd("POST", "/api/host/instances/{slug}/{action}", (e) => {
             const body = readJsonBody(e);
             const email = String(body.email || "").trim();
             const password = String(body.password || "");
-            if (!email || !email.includes("@") || /\s/.test(email)) {
+            if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
                 return e.json(400, { error: "A valid superuser email address is required." });
             }
             if (password.length < 10) {
@@ -421,10 +432,6 @@ routerAdd("POST", "/api/host/instances/{slug}/{action}", (e) => {
     }
 
     const { findInstanceBySlug, updateInstanceRecord, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
-    const { parseEnvVarsField, serializeInstanceRecord, mergeRuntimeState } = require(`${__hooks}/utils/instances.js`);
-    const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
-
-    const slug = e.request.pathValue("slug");
     const record = findInstanceBySlug(slug);
     if (!record) {
         return e.json(404, { error: "Instance not found." });
@@ -475,9 +482,14 @@ routerAdd("GET", "/api/host/instances/{slug}/logs", (e) => {
     }
 
     const { findInstanceBySlug } = require(`${__hooks}/utils/pocket.js`);
+    const { validateSlug } = require(`${__hooks}/utils/instances.js`);
     const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
 
-    const slug = e.request.pathValue("slug");
+    const slugCheck = validateSlug(e.request.pathValue("slug"));
+    if (!slugCheck.valid) {
+        return e.json(400, { error: slugCheck.error });
+    }
+    const slug = slugCheck.slug;
     const record = findInstanceBySlug(slug);
     if (!record) {
         return e.json(404, { error: "Instance not found." });
@@ -502,9 +514,14 @@ routerAdd("DELETE", "/api/host/instances/{slug}", (e) => {
     }
 
     const { findInstanceBySlug, deleteInstanceRecord, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
+    const { validateSlug } = require(`${__hooks}/utils/instances.js`);
     const { callSupervisor } = require(`${__hooks}/utils/supervisorClient.js`);
 
-    const slug = e.request.pathValue("slug");
+    const slugCheck = validateSlug(e.request.pathValue("slug"));
+    if (!slugCheck.valid) {
+        return e.json(400, { error: slugCheck.error });
+    }
+    const slug = slugCheck.slug;
     const record = findInstanceBySlug(slug);
     if (!record) {
         return e.json(404, { error: "Instance not found." });
@@ -686,8 +703,8 @@ routerAdd("PUT", "/api/host/npm/config", (e) => {
     const { saveNpmSettings, recordAuditLog } = require(`${__hooks}/utils/pocket.js`);
     const body = readJsonBody(e);
     const url = String(body.url || "").trim();
-    if (url && !/^https?:\/\/.+/i.test(url)) {
-        return e.json(400, { error: "NPM URL must start with http:// or https://." });
+    if (url && (!/^https?:\/\/.+/i.test(url) || /@/.test(url.split("/")[2] || "") || /^https?:\/\/(?:169\.254\.|metadata\.google\.internal)/i.test(url))) {
+        return e.json(400, { error: "NPM URL must be a valid http:// or https:// URL without embedded credentials or link-local addresses." });
     }
 
     const saved = saveNpmSettings(body);

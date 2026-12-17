@@ -91,8 +91,17 @@ function createVersionManager(config, deps = {}) {
             : buildGenericHeaders();
     }
 
+    function withTimeoutSignal(ms) {
+        return typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+            ? { signal: AbortSignal.timeout(ms) }
+            : {};
+    }
+
     async function fetchBugStageReleases(suffix) {
-        const res = await fetchImpl(BUGSTAGE_RELEASES_URL, { headers: buildGenericHeaders() });
+        const res = await fetchImpl(BUGSTAGE_RELEASES_URL, {
+            headers: buildGenericHeaders(),
+            ...withTimeoutSignal(30000),
+        });
         if (!res.ok) {
             const text = await res.text().catch(() => "");
             throw new Error(`ganigeorgiev.com releases API returned ${res.status}: ${text.slice(0, 200)}`);
@@ -122,7 +131,10 @@ function createVersionManager(config, deps = {}) {
     }
 
     async function fetchGitHubReleases(suffix) {
-        const res = await fetchImpl(GITHUB_RELEASES_URL, { headers: buildGitHubHeaders() });
+        const res = await fetchImpl(GITHUB_RELEASES_URL, {
+            headers: buildGitHubHeaders(),
+            ...withTimeoutSignal(30000),
+        });
         if (!res.ok) {
             const text = await res.text().catch(() => "");
             throw new Error(`GitHub releases API returned ${res.status}: ${text.slice(0, 200)}`);
@@ -292,7 +304,10 @@ function createVersionManager(config, deps = {}) {
                 throw new Error(`Release v${version} is missing checksums.txt; refusing unverified download.`);
             }
 
-            const checksumRes = await fetchImpl(rel.checksumUrl, { headers: buildHeadersForUrl(rel.checksumUrl) });
+            const checksumRes = await fetchImpl(rel.checksumUrl, {
+                headers: buildHeadersForUrl(rel.checksumUrl),
+                ...withTimeoutSignal(30000),
+            });
             if (!checksumRes.ok) {
                 throw new Error(`Failed to fetch checksums.txt for v${version} (HTTP ${checksumRes.status}).`);
             }
@@ -307,7 +322,10 @@ function createVersionManager(config, deps = {}) {
             const extractedBinPath = path.join(tmpDir, "pocketbase");
 
             try {
-                const zipRes = await fetchImpl(rel.downloadUrl, { headers: buildHeadersForUrl(rel.downloadUrl) });
+                const zipRes = await fetchImpl(rel.downloadUrl, {
+                    headers: buildHeadersForUrl(rel.downloadUrl),
+                    ...withTimeoutSignal(120000),
+                });
                 if (!zipRes.ok) {
                     throw new Error(`Failed to download ${rel.assetName} (HTTP ${zipRes.status}).`);
                 }

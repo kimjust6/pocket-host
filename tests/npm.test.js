@@ -62,4 +62,29 @@ describe("Nginx Proxy Manager client", () => {
         assert.equal(created.proxyHost.id, 8);
         assert.equal(calls.filter((c) => c.url.endsWith("/api/tokens")).length, 1);
     });
+
+    it("rejects SSRF targets (cloud metadata, embedded credentials, internal control/supervisor ports)", async () => {
+        const client = createNpmClient({
+            fetch: async () => {
+                throw new Error("fetch should not be called for blocked URLs");
+            },
+        });
+
+        await assert.rejects(
+            () => client.testConnection({ url: "http://169.254.169.254", identity: "a@b.com", secret: "pw" }),
+            /link-local|metadata/i
+        );
+        await assert.rejects(
+            () => client.testConnection({ url: "http://user:pass@npm:81", identity: "a@b.com", secret: "pw" }),
+            /embedded credentials/i
+        );
+        await assert.rejects(
+            () => client.testConnection({ url: "http://127.0.0.1:8091", identity: "a@b.com", secret: "pw" }),
+            /internal PocketHost/i
+        );
+        await assert.rejects(
+            () => client.testConnection({ url: "http://localhost:8090", identity: "a@b.com", secret: "pw" }),
+            /internal PocketHost/i
+        );
+    });
 });
