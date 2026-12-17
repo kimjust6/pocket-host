@@ -5,7 +5,8 @@ const path = require("node:path");
 
 const { resolveSafeInstanceDir, resolveSafeVersionPaths } = require("../supervisor/config.js");
 const { parseChecksums } = require("../supervisor/versions.js");
-const { resolveProxyTarget } = require("../supervisor/proxy.js");
+const { resolveProxyTarget, sendUnavailableResponse } = require("../supervisor/proxy.js");
+const { shouldAutostartOnBoot } = require("../supervisor/processManager.js");
 
 describe("supervisor path safety & checksums", () => {
     it("prevents path traversal on instance slugs and versions", () => {
@@ -65,5 +66,60 @@ describe("supervisor path safety & checksums", () => {
             slug: "sleeping",
             unavailable: true,
         });
+    });
+
+    it("redirects browser requests to /404 and serves a 404 page (or 404 JSON for API) when an instance is off", () => {
+        function makeMockRes() {
+            return {
+                statusCode: null,
+                headers: null,
+                body: "",
+                writeHead(code, headers) {
+                    this.statusCode = code;
+                    this.headers = headers;
+                },
+                end(chunk = "") {
+                    this.body += chunk;
+                },
+            };
+        }
+
+        const redirectRes = makeMockRes();
+        sendUnavailableResponse(
+            { url: "/dashboard", headers: { host: "sleeping.pb.example.com", accept: "text/html" } },
+            redirectRes,
+            "sleeping"
+        );
+        assert.equal(redirectRes.statusCode, 302);
+        assert.equal(redirectRes.headers.Location, "/404");
+
+        const htmlRes = makeMockRes();
+        sendUnavailableResponse(
+            { url: "/404", headers: { host: "sleeping.pb.example.com", accept: "text/html" } },
+            htmlRes,
+            "sleeping"
+        );
+        assert.equal(htmlRes.statusCode, 404);
+        assert.match(htmlRes.headers["Content-Type"], /^text\/html/);
+        assert.match(htmlRes.body, /404/);
+        assert.match(htmlRes.body, /sleeping/);
+
+        const apiRes = makeMockRes();
+        sendUnavailableResponse(
+            { url: "/api/health", headers: { host: "sleeping.pb.example.com", accept: "application/json" } },
+            apiRes,
+            "sleeping"
+        );
+        assert.equal(apiRes.statusCode, 404);
+        assert.match(apiRes.headers["Content-Type"], /^application\/json/);
+        assert.deepEqual(JSON.parse(apiRes.body), { error: 'Instance "sleeping" is not available.' });
+    });
+
+    it("only autostarts instances on boot that were already running and have autostart enabled", () => {
+        assert.equal(shouldAutostartOnBoot({ autostart: true, status: "running" }), true);
+        assert.equal(shouldAutostartOnBoot({ autostart: true, status: "starting" }), true);
+        assert.equal(shouldAutostartOnBoot({ autostart: true, status: "stopped" }), false);
+        assert.equal(shouldAutostartOnBoot({ autostart: true, status: "error" }), false);
+        assert.equal(shouldAutostartOnBoot({ autostart: false, status: "running" }), false);
     });
 });

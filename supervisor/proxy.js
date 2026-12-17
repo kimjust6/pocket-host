@@ -9,7 +9,7 @@ const net = require("node:net");
  * @returns {{ targetPort: number, kind: "control"|"instance", slug?: string, unavailable?: boolean }}
  */
 function resolveProxyTarget(hostHeader, config, processManager) {
-    if (config.routingMode === "subdomain" && config.baseDomain) {
+    if (config.baseDomain) {
         const hostname = String(hostHeader || "")
             .split(":")[0]
             .trim()
@@ -41,6 +41,62 @@ async function verifySuperuserToken(controlPort, token) {
     } catch (_) {
         return false;
     }
+}
+
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function renderNotFoundPage(slug) {
+    const safeSlug = escapeHtml(slug || "instance");
+    return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>404 - Not Found</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0f172a; color: #e2e8f0; }
+    main { text-align: center; padding: 2rem; max-width: 28rem; }
+    h1 { font-size: 3rem; margin: 0 0 0.5rem; }
+    p { color: #94a3b8; margin: 0; line-height: 1.5; }
+    code { color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>404</h1>
+    <p>Instance <code>${safeSlug}</code> is not available.</p>
+  </main>
+</body>
+</html>
+`;
+}
+
+function sendUnavailableResponse(req, res, slug) {
+    const reqUrl = new URL(req.url || "/", `http://${req.headers?.host || "localhost"}`);
+    const accept = String(req.headers?.accept || "");
+    const wantsJson = reqUrl.pathname.startsWith("/api/") || (accept.includes("application/json") && !accept.includes("text/html"));
+
+    if (wantsJson) {
+        res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ error: `Instance "${slug}" is not available.` }));
+        return;
+    }
+
+    if (reqUrl.pathname !== "/404") {
+        res.writeHead(302, { Location: "/404" });
+        res.end();
+        return;
+    }
+
+    res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(renderNotFoundPage(slug));
 }
 
 function handleHttpProxy(req, res, targetPort) {
@@ -103,8 +159,7 @@ function startProxyServer(config, processManager) {
 
         const target = resolveProxyTarget(req.headers.host, config, processManager);
         if (target.unavailable) {
-            res.writeHead(503, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: `Instance "${target.slug}" is not currently running.` }));
+            sendUnavailableResponse(req, res, target.slug);
             return;
         }
 
@@ -191,5 +246,7 @@ function startProxyServer(config, processManager) {
 
 module.exports = {
     resolveProxyTarget,
+    renderNotFoundPage,
+    sendUnavailableResponse,
     startProxyServer,
 };

@@ -174,7 +174,6 @@ async function cmdInit(argv) {
         ...(conn.host && conn.host !== "127.0.0.1" ? { host: conn.host } : {}),
         ...(conn.port && conn.port !== 2222 ? { port: conn.port } : {}),
         ...(conn.httpUrl && conn.httpUrl !== `http://${conn.host}:8080` ? { httpUrl: conn.httpUrl } : {}),
-        ...(conn.user ? { user: conn.user } : {}),
         restart,
         clean,
         prune,

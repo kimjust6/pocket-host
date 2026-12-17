@@ -156,7 +156,6 @@ describe("mlt-cli / pocket-host-push CLI", () => {
             assert.equal(fromSub.host, "10.10.0.2");
             assert.equal(fromSub.port, 2229);
             assert.equal(fromSub.httpUrl, "https://host.example.com");
-            assert.equal(fromSub.user, "deploy@example.com");
             assert.equal(fromSub.restart, true);
             assert.equal(fromSub.clean, true);
             assert.equal(fromSub.prune, false);
@@ -230,7 +229,6 @@ describe("mlt-cli / pocket-host-push CLI", () => {
             "127.0.0.1",
             "2222",
             "http://127.0.0.1:8080",
-            "admin@pockethost.local",
             "y",
             "n",
         ];
@@ -251,10 +249,11 @@ describe("mlt-cli / pocket-host-push CLI", () => {
             assert.equal(saved.host, "127.0.0.1");
             assert.equal(saved.port, 2222);
             assert.equal(saved.httpUrl, "http://127.0.0.1:8080");
-            assert.equal(saved.user, "admin@pockethost.local");
+            assert.equal(saved.user, undefined);
+            assert.equal(saved.password, undefined);
             assert.equal(saved.restart, true);
             assert.equal(saved.clean, false);
-            assert.equal(prompts.length, 8);
+            assert.equal(prompts.length, 7);
 
             const emptyTmp = fs.mkdtempSync(path.join(os.tmpdir(), "ph-empty-"));
             try {

@@ -20,6 +20,10 @@ const STRIPPED_HOST_ENV_KEYS = new Set([
     "CONTROL_PB_BIN",
 ]);
 
+function shouldAutostartOnBoot(inst) {
+    return Boolean(inst?.autostart) && (inst?.status === "running" || inst?.status === "starting");
+}
+
 function buildInstanceSpawnEnv(instanceEnvVars = {}) {
     const base = {};
     for (const [k, v] of Object.entries(process.env)) {
@@ -545,14 +549,14 @@ function createProcessManager(config, versionManager) {
             const payload = await res.json();
             const instances = Array.isArray(payload?.instances) ? payload.instances : [];
             for (const inst of instances) {
-                if (!inst.autostart) {
+                if (!shouldAutostartOnBoot(inst)) {
                     runtimes.set(inst.slug, {
                         slug: inst.slug,
                         port: inst.port,
                         versionMode: inst.versionMode,
                         pinnedVersion: inst.pinnedVersion,
                         resolvedVersion: inst.resolvedVersion,
-                        status: "stopped",
+                        status: inst.status === "error" ? "error" : "stopped",
                         proc: null,
                     });
                     continue;
@@ -607,5 +611,6 @@ function createProcessManager(config, versionManager) {
 }
 
 module.exports = {
+    shouldAutostartOnBoot,
     createProcessManager,
 };

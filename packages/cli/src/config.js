@@ -117,8 +117,12 @@ function writeProjectConfig(targetPathOrDir, nextConfig, { merge = true } = {}) 
 
     const existing = merge ? readJsonSafe(filePath) || {} : {};
     const merged = { ...existing };
+    delete merged.user;
+    delete merged.password;
+    delete merged.token;
     for (const [k, v] of Object.entries(nextConfig || {})) {
         if (v === undefined) continue;
+        if (k === "user" || k === "password" || k === "token") continue;
         merged[k] = v;
     }
 
@@ -166,7 +170,6 @@ function resolveConnection(overrides = {}, cwd = process.cwd()) {
     const user =
         overrides.user ||
         process.env.POCKETHOST_USER ||
-        projectCfg.user ||
         process.env.ADMIN_EMAIL ||
         globalCfg.user ||
         "";

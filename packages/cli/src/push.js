@@ -8,7 +8,7 @@ const { PROJECT_RC_FILE, resolveConnection, writeProjectConfig } = require("./co
 
 try {
     require("dotenv").config();
-} catch (_) {}
+} catch (_) { }
 
 const SLUG_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 
@@ -413,10 +413,10 @@ async function promptAndSaveConfig(opts, ctx = {}) {
         const defaultSlug = isValidSlug(opts.slug)
             ? opts.slug
             : path
-                  .basename(opts.dir || cwd)
-                  .toLowerCase()
-                  .replace(/[^a-z0-9-]+/g, "-")
-                  .replace(/^-+|-+$/g, "");
+                .basename(opts.dir || cwd)
+                .toLowerCase()
+                .replace(/[^a-z0-9-]+/g, "-")
+                .replace(/^-+|-+$/g, "");
 
         let slug = "";
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -446,7 +446,6 @@ async function promptAndSaveConfig(opts, ctx = {}) {
 
         const defaultHttpUrl = opts.httpUrl || `http://${host}:8080`;
         const httpUrl = (await askText("Control Panel URL", defaultHttpUrl)).replace(/\/+$/, "");
-        const user = await askText("User / email", opts.user || "");
         const restart = await askBool("Restart instance after upload?", Boolean(opts.restart));
         const clean = await askBool("Clean remote directories before upload?", Boolean(opts.clean));
 
@@ -458,7 +457,6 @@ async function promptAndSaveConfig(opts, ctx = {}) {
                 host,
                 port,
                 httpUrl,
-                ...(user ? { user } : {}),
                 restart,
                 clean,
             },
@@ -470,7 +468,6 @@ async function promptAndSaveConfig(opts, ctx = {}) {
         opts.host = host;
         opts.port = port;
         opts.httpUrl = httpUrl;
-        opts.user = user;
         opts.restart = restart;
         opts.clean = clean;
         opts.configPath = savedPath;
@@ -496,8 +493,7 @@ async function runPush(argv = process.argv.slice(2), ctx = {}) {
     }
 
     const interactive = Boolean(ctx.ask || (process.stdin.isTTY && process.stdout.isTTY));
-    const missingOrInvalidConfig =
-        !isValidSlug(opts.slug) || !fs.existsSync(opts.dir) || (!opts.dryRun && !opts.user);
+    const missingOrInvalidConfig = !isValidSlug(opts.slug) || !fs.existsSync(opts.dir);
 
     if (missingOrInvalidConfig && interactive) {
         await promptAndSaveConfig(opts, { ask: ctx.ask, cwd });

@@ -40,7 +40,6 @@ npm install -D /path/to/pocket-host/packages/cli
   "host": "127.0.0.1",
   "port": 2222,
   "httpUrl": "http://127.0.0.1:8080",
-  "user": "admin@pockethost.local",
   "restart": true,
   "clean": false,
   "prune": true,
@@ -49,6 +48,8 @@ npm install -D /path/to/pocket-host/packages/cli
   "includeEnv": false
 }
 ```
+
+`.pockethostrc.json` is safe to commit to git: credentials (`user`, `password`, `token`) are never saved to it (use `mlt-cli login`, env vars, or `--user`/`--password`).
 
 Precedence: **CLI flags** > **environment variables** > **`.pockethostrc.json`** > **global config (`~/.mlt-cli/config.json`)** > **defaults**.
 
