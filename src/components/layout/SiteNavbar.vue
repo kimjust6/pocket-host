@@ -9,6 +9,18 @@ defineProps({
 });
 
 defineEmits(['toggle-theme', 'logout']);
+
+const NAV_ICONS = {
+    '/': 'server',
+    '/proxies': 'globe',
+    '/versions': 'layers',
+    '/audit': 'file-text',
+    '/settings': 'settings',
+};
+
+function navIcon(url) {
+    return NAV_ICONS[url] || 'server';
+}
 </script>
 
 <template>
@@ -30,14 +42,15 @@ defineEmits(['toggle-theme', 'logout']);
             <span class="badge badge-sm badge-outline opacity-70 hidden sm:inline-flex shrink-0">Control Panel</span>
         </div>
 
-        <div v-if="isAuthenticated" class="hidden flex-none lg:flex items-center gap-2 px-2 text-sm">
+        <div v-if="isAuthenticated" class="hidden flex-none lg:flex items-center gap-1.5 px-2 text-sm">
             <router-link
                 v-for="item in navigation"
                 :key="item.url"
                 :to="item.url"
-                class="px-3 py-1.5 rounded-lg font-medium hover:bg-base-content/5 hover:text-secondary transition-colors duration-200 no-underline text-base-content"
+                class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-medium hover:bg-base-content/5 hover:text-secondary transition-colors duration-200 no-underline text-base-content"
                 active-class="bg-accent/15 text-accent font-semibold"
             >
+                <AppIcon :name="navIcon(item.url)" icon-class="h-4 w-4 opacity-80" />
                 {{ item.title }}
             </router-link>
         </div>

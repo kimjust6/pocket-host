@@ -7,6 +7,8 @@ const {
     DEFAULT_INSTANCE_PORT_END,
     DEFAULT_MAX_CRASH_RETRIES,
     MAX_CRASH_RETRIES_LIMIT,
+    DEFAULT_CRASH_RETRY_RESET_MINUTES,
+    MAX_CRASH_RETRY_RESET_MINUTES,
 } = require("./constants.js");
 const { readEnv } = require("./http.js");
 const { allocateNextPort, serializeInstanceRecord } = require("./instances.js");
@@ -248,8 +250,23 @@ function normalizeMaxCrashRetries(value, fallback = DEFAULT_MAX_CRASH_RETRIES) {
 }
 
 /**
+ * Clamp and normalize a crash retry reset interval (minutes) into [0, MAX_CRASH_RETRY_RESET_MINUTES].
+ * @param {*} value
+ * @param {number} [fallback=DEFAULT_CRASH_RETRY_RESET_MINUTES]
+ * @returns {number}
+ */
+function normalizeCrashRetryResetMinutes(value, fallback = DEFAULT_CRASH_RETRY_RESET_MINUTES) {
+    if (value === undefined || value === null || value === "") {
+        return fallback;
+    }
+    const num = Number(value);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.max(0, Math.min(MAX_CRASH_RETRY_RESET_MINUTES, Math.floor(num)));
+}
+
+/**
  * Read global PocketHost settings (DB record first, falling back to env/defaults).
- * @returns {{ maxCrashRetries: number }}
+ * @returns {{ maxCrashRetries: number, crashRetryResetMinutes: number }}
  */
 function getHostSettings() {
     let dbRec = null;
@@ -265,13 +282,21 @@ function getHostSettings() {
         ? normalizeMaxCrashRetries(dbRec.getInt("maxCrashRetries"), envDefault)
         : envDefault;
 
-    return { maxCrashRetries };
+    const envResetDefault = normalizeCrashRetryResetMinutes(
+        readEnv("INSTANCE_RETRY_RESET_MINUTES"),
+        DEFAULT_CRASH_RETRY_RESET_MINUTES
+    );
+    const crashRetryResetMinutes = dbRec
+        ? normalizeCrashRetryResetMinutes(dbRec.getInt("crashRetryResetMinutes"), envResetDefault)
+        : envResetDefault;
+
+    return { maxCrashRetries, crashRetryResetMinutes };
 }
 
 /**
  * Save global PocketHost settings into `host_settings`.
  * @param {Object} input
- * @returns {{ maxCrashRetries: number }}
+ * @returns {{ maxCrashRetries: number, crashRetryResetMinutes: number }}
  */
 function saveHostSettings(input = {}) {
     const collection = $app.findCollectionByNameOrId(POCKET_COLLECTION_HOST_SETTINGS);
@@ -283,10 +308,31 @@ function saveHostSettings(input = {}) {
         throw new Error(`maxCrashRetries must be an integer between 0 and ${MAX_CRASH_RETRIES_LIMIT}.`);
     }
 
+    let parsedReset = DEFAULT_CRASH_RETRY_RESET_MINUTES;
+    if (input.crashRetryResetMinutes !== undefined && input.crashRetryResetMinutes !== null && input.crashRetryResetMinutes !== "") {
+        parsedReset = Number(input.crashRetryResetMinutes);
+        if (
+            !Number.isFinite(parsedReset) ||
+            !Number.isInteger(parsedReset) ||
+            parsedReset < 0 ||
+            parsedReset > MAX_CRASH_RETRY_RESET_MINUTES
+        ) {
+            throw new Error(
+                `crashRetryResetMinutes must be an integer between 0 and ${MAX_CRASH_RETRY_RESET_MINUTES}.`
+            );
+        }
+    } else if (existingList[0]) {
+        parsedReset = normalizeCrashRetryResetMinutes(
+            existingList[0].getInt("crashRetryResetMinutes"),
+            DEFAULT_CRASH_RETRY_RESET_MINUTES
+        );
+    }
+
     record.set("maxCrashRetries", parsed);
+    record.set("crashRetryResetMinutes", parsedReset);
     $app.save(record);
 
-    return { maxCrashRetries: parsed };
+    return { maxCrashRetries: parsed, crashRetryResetMinutes: parsedReset };
 }
 
 module.exports = {

@@ -8,6 +8,18 @@ defineProps({
 });
 
 defineEmits(['close', 'logout']);
+
+const NAV_ICONS = {
+    '/': 'server',
+    '/proxies': 'globe',
+    '/versions': 'layers',
+    '/audit': 'file-text',
+    '/settings': 'settings',
+};
+
+function navIcon(url) {
+    return NAV_ICONS[url] || 'server';
+}
 </script>
 
 <template>
@@ -31,9 +43,10 @@ defineEmits(['close', 'logout']);
                     <router-link
                         :to="item.url"
                         @click="$emit('close')"
-                        class="flex items-center px-4 py-3 rounded-xl font-medium text-base-content"
+                        class="flex items-center gap-3 px-4 py-3 rounded-xl font-medium text-base-content"
                         active-class="bg-accent/15 text-accent font-semibold"
                     >
+                        <AppIcon :name="navIcon(item.url)" icon-class="h-4 w-4 opacity-80" />
                         {{ item.title }}
                     </router-link>
                 </li>

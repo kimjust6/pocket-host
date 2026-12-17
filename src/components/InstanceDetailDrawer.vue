@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { hostApi } from '../services/hostApi';
 import { useConfigStore } from '../stores/config';
 import { useHostStore } from '../stores/host';
@@ -22,6 +22,8 @@ const activeTab = computed(() => (VALID_TABS.includes(props.tab) ? props.tab : '
 
 const logs = ref([]);
 const logError = ref('');
+const logContainerRef = ref(null);
+const autoScrollLogs = ref(true);
 const versionMode = ref('latest');
 const pinnedVersion = ref('');
 const autostart = ref(true);
@@ -382,6 +384,13 @@ watch(
             (entry) => {
                 logError.value = '';
                 logs.value = [...logs.value.slice(-499), entry];
+                if (autoScrollLogs.value) {
+                    nextTick(() => {
+                        if (logContainerRef.value) {
+                            logContainerRef.value.scrollTop = logContainerRef.value.scrollHeight;
+                        }
+                    });
+                }
             },
             () => {
                 logError.value = 'Log stream disconnected; retrying automatically…';
@@ -1030,12 +1039,31 @@ async function handleRemoveDomains() {
 
                 <!-- Live Logs -->
                 <section v-show="activeTab === 'logs'" class="space-y-2 flex flex-col h-full">
-                    <div class="flex items-center justify-between">
-                        <h3 class="font-semibold text-sm">Live Console Output</h3>
-                        <span class="badge badge-sm badge-ghost font-mono">{{ logs.length }} lines</span>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                            <h3 class="font-semibold text-sm">Live Console Output</h3>
+                            <span class="badge badge-sm badge-ghost font-mono">{{ logs.length }} lines</span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <label class="label cursor-pointer gap-1.5 p-0">
+                                <input v-model="autoScrollLogs" type="checkbox" class="checkbox checkbox-primary checkbox-xs" />
+                                <span class="label-text text-xs">Auto-scroll</span>
+                            </label>
+                            <button
+                                v-if="logs.length > 0"
+                                type="button"
+                                class="btn btn-ghost btn-xs"
+                                @click="logs = []"
+                            >
+                                Clear
+                            </button>
+                        </div>
                     </div>
                     <div v-if="logError" class="text-xs text-warning">{{ logError }}</div>
-                    <div class="rounded-xl bg-neutral text-neutral-content p-3 font-mono text-xs flex-1 min-h-60 sm:min-h-72 max-h-[62dvh] overflow-y-auto space-y-1">
+                    <div
+                        ref="logContainerRef"
+                        class="rounded-xl bg-neutral text-neutral-content p-3 font-mono text-xs flex-1 min-h-60 sm:min-h-72 max-h-[62dvh] overflow-y-auto space-y-1"
+                    >
                         <div v-if="logs.length === 0" class="opacity-60">Waiting for log output…</div>
                         <div v-for="(entry, idx) in logs" :key="idx" class="leading-relaxed break-all">
                             <span class="opacity-50">[{{ entry.ts?.slice(11, 19) }}]</span>

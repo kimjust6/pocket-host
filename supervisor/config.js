@@ -10,6 +10,8 @@ const {
     DEFAULT_INSTANCE_PORT_END,
     DEFAULT_MAX_CRASH_RETRIES,
     MAX_CRASH_RETRIES_LIMIT,
+    DEFAULT_CRASH_RETRY_RESET_MINUTES,
+    MAX_CRASH_RETRY_RESET_MINUTES,
 } = require("../pb_hooks/utils/constants.js");
 
 /**
@@ -84,6 +86,15 @@ function loadConfig(env = process.env) {
             const num = Number(raw);
             if (!Number.isFinite(num)) return DEFAULT_MAX_CRASH_RETRIES;
             return Math.max(0, Math.min(MAX_CRASH_RETRIES_LIMIT, Math.floor(num)));
+        })(),
+        crashRetryResetMinutes: (() => {
+            const raw = env.INSTANCE_RETRY_RESET_MINUTES;
+            if (raw === undefined || raw === null || String(raw).trim() === "") {
+                return DEFAULT_CRASH_RETRY_RESET_MINUTES;
+            }
+            const num = Number(raw);
+            if (!Number.isFinite(num)) return DEFAULT_CRASH_RETRY_RESET_MINUTES;
+            return Math.max(0, Math.min(MAX_CRASH_RETRY_RESET_MINUTES, Math.floor(num)));
         })(),
         adminEmail: String(env.ADMIN_EMAIL || "").trim(),
         adminPassword: String(env.ADMIN_PASSWORD || ""),

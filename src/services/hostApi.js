@@ -50,6 +50,9 @@ async function apiRequest(url, options = {}) {
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) {
+        if (res.status === 401 && auth.token && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('pockethost-unauthorized'));
+        }
         const message = data?.error || data?.message || `Request failed (HTTP ${res.status})`;
         const err = new Error(message);
         err.status = res.status;

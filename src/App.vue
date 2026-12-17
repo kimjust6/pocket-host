@@ -4,15 +4,18 @@ import { useRouter } from 'vue-router';
 import SiteNavbar from './components/layout/SiteNavbar.vue';
 import SiteSidebar from './components/layout/SiteSidebar.vue';
 import SiteFooter from './components/layout/SiteFooter.vue';
+import ToastContainer from './components/layout/ToastContainer.vue';
 import { drawerOpen } from './router';
 import { useAuthStore } from './stores/auth';
 import { useConfigStore } from './stores/config';
 import { useThemeStore } from './stores/theme';
+import { useToastStore } from './stores/toast';
 
 const router = useRouter();
 const authStore = useAuthStore();
 const configStore = useConfigStore();
 const themeStore = useThemeStore();
+const toastStore = useToastStore();
 
 function handleThemeEvent(evt) {
     themeStore.syncFromDom(evt);
@@ -24,14 +27,24 @@ function handleLogout() {
     router.push('/login');
 }
 
+function handleUnauthorized() {
+    if (!authStore.isAuthenticated) return;
+    authStore.logout();
+    drawerOpen.value = false;
+    toastStore.warning('Session expired. Please sign in again.');
+    router.push('/login');
+}
+
 onMounted(() => {
     window.addEventListener('pageshow', handleThemeEvent);
     window.addEventListener('theme-change', handleThemeEvent);
+    window.addEventListener('pockethost-unauthorized', handleUnauthorized);
 });
 
 onBeforeUnmount(() => {
     window.removeEventListener('pageshow', handleThemeEvent);
     window.removeEventListener('theme-change', handleThemeEvent);
+    window.removeEventListener('pockethost-unauthorized', handleUnauthorized);
 });
 </script>
 
@@ -65,5 +78,6 @@ onBeforeUnmount(() => {
             @logout="handleLogout"
         />
     </div>
+    <ToastContainer />
     <SiteFooter />
 </template>

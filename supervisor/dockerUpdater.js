@@ -147,6 +147,7 @@ const http = require("node:http");
 const sock = "/var/run/docker.sock";
 const oldId = process.env.SELF_UPDATE_OLD_ID;
 const targetImage = process.env.SELF_UPDATE_TARGET_IMAGE;
+const envOldImageId = process.env.SELF_UPDATE_OLD_IMAGE_ID || "";
 function req(method, path, body) {
   return new Promise((resolve, reject) => {
     const s = body ? JSON.stringify(body) : null;
@@ -164,6 +165,7 @@ function req(method, path, body) {
   const infoRes = await req("GET", "/containers/" + encodeURIComponent(oldId) + "/json");
   if (infoRes.status >= 300) throw new Error("Inspect failed: " + infoRes.text);
   const info = JSON.parse(infoRes.text);
+  const oldImageId = envOldImageId || info.Image || "";
   const name = (info.Name || "").replace(/^\\//, "");
   await req("POST", "/containers/" + encodeURIComponent(oldId) + "/stop?t=15");
   await req("DELETE", "/containers/" + encodeURIComponent(oldId));
@@ -178,6 +180,15 @@ function req(method, path, body) {
   const created = JSON.parse(createRes.text);
   const startRes = await req("POST", "/containers/" + encodeURIComponent(created.Id) + "/start");
   if (startRes.status >= 300) throw new Error("Start failed: " + startRes.text);
+  if (oldImageId) {
+    try {
+      const newImgRes = await req("GET", "/images/" + encodeURIComponent(targetImage) + "/json");
+      const newImg = newImgRes.status < 300 ? JSON.parse(newImgRes.text) : null;
+      if (!newImg || newImg.Id !== oldImageId) {
+        await req("DELETE", "/images/" + encodeURIComponent(oldImageId));
+      }
+    } catch (_) {}
+  }
 })().catch((err) => { console.error(err); process.exit(1); });
 `.trim();
 
@@ -383,6 +394,7 @@ function createDockerUpdater(config, deps = {}) {
                 Env: [
                     `SELF_UPDATE_OLD_ID=${inspectRes.json.Id}`,
                     `SELF_UPDATE_TARGET_IMAGE=${targetImage}`,
+                    `SELF_UPDATE_OLD_IMAGE_ID=${inspectRes.json.Image || ""}`,
                 ],
                 HostConfig: {
                     Binds: [`${socketPath}:/var/run/docker.sock`],

@@ -4,7 +4,12 @@ const path = require("node:path");
 const { spawn, execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { resolveSafeInstanceDir } = require("./config.js");
-const { DEFAULT_MAX_CRASH_RETRIES, MAX_CRASH_RETRIES_LIMIT } = require("../pb_hooks/utils/constants.js");
+const {
+    DEFAULT_MAX_CRASH_RETRIES,
+    MAX_CRASH_RETRIES_LIMIT,
+    DEFAULT_CRASH_RETRY_RESET_MINUTES,
+    MAX_CRASH_RETRY_RESET_MINUTES,
+} = require("../pb_hooks/utils/constants.js");
 
 const execFileAsync = promisify(execFile);
 const MAX_LOG_LINES = 500;
@@ -54,9 +59,17 @@ function createProcessManager(config, versionManager) {
     let controlProc = null;
     let shuttingDown = false;
     let maxCrashRetries = normalizeRetries(config.maxCrashRetries, DEFAULT_MAX_CRASH_RETRIES);
+    let crashRetryResetMinutes = normalizeResetMinutes(
+        config.crashRetryResetMinutes,
+        DEFAULT_CRASH_RETRY_RESET_MINUTES
+    );
     const retryBaseDelayMs = Math.max(10, Number(config.retryBaseDelayMs ?? 1000) || 1000);
     const retryMaxDelayMs = Math.max(retryBaseDelayMs, Number(config.retryMaxDelayMs ?? 15000) || 15000);
     const retryResetStableMs = Math.max(100, Number(config.retryResetStableMs ?? 60000) || 60000);
+    const retryExhaustedResetMsOverride =
+        typeof config.retryExhaustedResetMs === "number" && config.retryExhaustedResetMs > 0
+            ? config.retryExhaustedResetMs
+            : 0;
     const healthcheckTimeoutMs = Math.max(200, Number(config.healthcheckTimeoutMs ?? 12000) || 12000);
     const healthcheckIntervalMs = Math.max(20, Number(config.healthcheckIntervalMs ?? 250) || 250);
 
@@ -65,6 +78,13 @@ function createProcessManager(config, versionManager) {
         const num = Number(value);
         if (!Number.isFinite(num)) return fallback;
         return Math.max(0, Math.min(MAX_CRASH_RETRIES_LIMIT, Math.floor(num)));
+    }
+
+    function normalizeResetMinutes(value, fallback = DEFAULT_CRASH_RETRY_RESET_MINUTES) {
+        if (value === undefined || value === null || value === "") return fallback;
+        const num = Number(value);
+        if (!Number.isFinite(num)) return fallback;
+        return Math.max(0, Math.min(MAX_CRASH_RETRY_RESET_MINUTES, Math.floor(num)));
     }
 
     function getMaxCrashRetries() {
@@ -76,6 +96,15 @@ function createProcessManager(config, versionManager) {
         return maxCrashRetries;
     }
 
+    function getCrashRetryResetMinutes() {
+        return crashRetryResetMinutes;
+    }
+
+    function setCrashRetryResetMinutes(value) {
+        crashRetryResetMinutes = normalizeResetMinutes(value, crashRetryResetMinutes);
+        return crashRetryResetMinutes;
+    }
+
     function clearInstanceTimers(runtime) {
         if (!runtime) return;
         if (runtime.retryTimer) {
@@ -85,6 +114,10 @@ function createProcessManager(config, versionManager) {
         if (runtime.stableTimer) {
             clearTimeout(runtime.stableTimer);
             runtime.stableTimer = null;
+        }
+        if (runtime.exhaustedResetTimer) {
+            clearTimeout(runtime.exhaustedResetTimer);
+            runtime.exhaustedResetTimer = null;
         }
     }
 
@@ -379,12 +412,45 @@ function createProcessManager(config, versionManager) {
         if (currentRetries >= limit) {
             runtime.status = "error";
             runtime.lastError = reason;
+            const resetMinutes = crashRetryResetMinutes;
+            const resetDelayMs =
+                limit > 0 && resetMinutes > 0
+                    ? retryExhaustedResetMsOverride || resetMinutes * 60 * 1000
+                    : 0;
             if (limit > 0) {
                 appendLog(
                     slug,
                     "system",
-                    `Exhausted all ${limit} crash ${limit === 1 ? "retry" : "retries"}. Instance remains in error state.`
+                    resetDelayMs > 0
+                        ? `Exhausted all ${limit} crash ${limit === 1 ? "retry" : "retries"}. Will reset retry counter and retry again in ${resetMinutes}m.`
+                        : `Exhausted all ${limit} crash ${limit === 1 ? "retry" : "retries"}. Instance remains in error state.`
                 );
+            }
+            if (resetDelayMs > 0) {
+                if (runtime.exhaustedResetTimer) {
+                    clearTimeout(runtime.exhaustedResetTimer);
+                }
+                runtime.exhaustedResetTimer = setTimeout(() => {
+                    runtime.exhaustedResetTimer = null;
+                    if (
+                        shuttingDown ||
+                        runtime.intentionalStop ||
+                        runtimes.get(slug) !== runtime ||
+                        runtime.status !== "error"
+                    ) {
+                        return;
+                    }
+                    runtime.retryCount = 0;
+                    appendLog(
+                        slug,
+                        "system",
+                        `Crash retry reset timer elapsed (${resetMinutes}m); resetting retry counter and attempting restart.`
+                    );
+                    scheduleCrashRetry(slug, runtime, runtime.lastError || "Crash recovery reset timer elapsed");
+                }, resetDelayMs);
+                if (typeof runtime.exhaustedResetTimer.unref === "function") {
+                    runtime.exhaustedResetTimer.unref();
+                }
             }
             syncControlStatus(slug, {
                 status: "error",
@@ -799,6 +865,9 @@ function createProcessManager(config, versionManager) {
             if (payload?.settings && payload.settings.maxCrashRetries !== undefined) {
                 setMaxCrashRetries(payload.settings.maxCrashRetries);
             }
+            if (payload?.settings && payload.settings.crashRetryResetMinutes !== undefined) {
+                setCrashRetryResetMinutes(payload.settings.crashRetryResetMinutes);
+            }
             const instances = Array.isArray(payload?.instances) ? payload.instances : [];
             for (const inst of instances) {
                 if (!shouldAutostartOnBoot(inst)) {
@@ -853,6 +922,8 @@ function createProcessManager(config, versionManager) {
         getAllRuntimeSnapshots,
         getMaxCrashRetries,
         setMaxCrashRetries,
+        getCrashRetryResetMinutes,
+        setCrashRetryResetMinutes,
         startControlPlane,
         reconcileBootInstances,
         createInstance,

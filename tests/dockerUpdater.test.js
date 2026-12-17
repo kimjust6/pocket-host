@@ -117,7 +117,10 @@ describe("Docker Hub release checker & updater", () => {
                     dockerSocket: async (_sock, method, apiPath, body) => {
                         calls.push({ method, apiPath, body });
                         if (method === "GET" && apiPath.startsWith("/containers/")) {
-                            return { status: 200, text: "", json: { Id: "container123" } };
+                            return { status: 200, text: "", json: { Id: "container123", Image: "sha256:oldimg123" } };
+                        }
+                        if (method === "GET" && apiPath.startsWith("/images/")) {
+                            return { status: 200, text: "", json: { RepoDigests: ["mletemps/pocket-host@sha256:old"] } };
                         }
                         if (method === "POST" && apiPath.startsWith("/images/create")) {
                             return { status: 200, text: '{"status":"Pull complete"}\n', json: null };
@@ -136,9 +139,12 @@ describe("Docker Hub release checker & updater", () => {
             const res = await updater.triggerDockerUpdate();
             assert.equal(res.ok, true);
             assert.equal(res.method, "docker-socket");
-            assert.equal(calls.length, 4);
-            assert.equal(calls[2].body.Image, "mletemps/pocket-host:latest");
-            assert.equal(calls[2].body.HostConfig.AutoRemove, true);
+            assert.equal(calls.length, 5);
+            const createCall = calls.find((c) => c.method === "POST" && c.apiPath === "/containers/create");
+            assert.equal(createCall.body.Image, "mletemps/pocket-host:latest");
+            assert.equal(createCall.body.HostConfig.AutoRemove, true);
+            assert.ok(createCall.body.Env.includes("SELF_UPDATE_OLD_IMAGE_ID=sha256:oldimg123"));
+            assert.match(createCall.body.Entrypoint[2], /DELETE.*\/images\//);
         } finally {
             fs.rmSync(tmpSock, { force: true });
         }

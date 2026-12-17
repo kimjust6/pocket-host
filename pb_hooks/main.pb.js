@@ -736,11 +736,19 @@ routerAdd("PUT", "/api/host/settings", (e) => {
         return e.json(400, { error: err?.message || "Invalid host settings." });
     }
 
-    const supRes = callSupervisor("PUT", "/internal/settings", { maxCrashRetries: saved.maxCrashRetries }, 10);
+    const supRes = callSupervisor(
+        "PUT",
+        "/internal/settings",
+        {
+            maxCrashRetries: saved.maxCrashRetries,
+            crashRetryResetMinutes: saved.crashRetryResetMinutes,
+        },
+        10
+    );
     recordAuditLog(
         "host.settings",
         "",
-        `Updated global settings (maxCrashRetries=${saved.maxCrashRetries})`,
+        `Updated global settings (maxCrashRetries=${saved.maxCrashRetries}, crashRetryResetMinutes=${saved.crashRetryResetMinutes})`,
         getActorEmail(e)
     );
     return e.json(200, {

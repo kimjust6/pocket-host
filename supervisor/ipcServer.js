@@ -2,7 +2,7 @@ const http = require("node:http");
 const crypto = require("node:crypto");
 const { createNpmClient } = require("./npmClient.js");
 const { createDockerUpdater } = require("./dockerUpdater.js");
-const { MAX_CRASH_RETRIES_LIMIT } = require("../pb_hooks/utils/constants.js");
+const { MAX_CRASH_RETRIES_LIMIT, MAX_CRASH_RETRY_RESET_MINUTES } = require("../pb_hooks/utils/constants.js");
 
 const npmClient = createNpmClient();
 
@@ -189,7 +189,10 @@ function startIpcServer(config, processManager, versionManager) {
 
             if (method === "GET" && pathname === "/internal/settings") {
                 return sendJson(res, 200, {
-                    settings: { maxCrashRetries: processManager.getMaxCrashRetries() },
+                    settings: {
+                        maxCrashRetries: processManager.getMaxCrashRetries(),
+                        crashRetryResetMinutes: processManager.getCrashRetryResetMinutes(),
+                    },
                 });
             }
 
@@ -201,8 +204,23 @@ function startIpcServer(config, processManager, versionManager) {
                         error: `maxCrashRetries must be an integer between 0 and ${MAX_CRASH_RETRIES_LIMIT}.`,
                     });
                 }
+                let crashRetryResetMinutes = processManager.getCrashRetryResetMinutes();
+                if (body.crashRetryResetMinutes !== undefined && body.crashRetryResetMinutes !== null && body.crashRetryResetMinutes !== "") {
+                    const parsedReset = Number(body.crashRetryResetMinutes);
+                    if (
+                        !Number.isFinite(parsedReset) ||
+                        !Number.isInteger(parsedReset) ||
+                        parsedReset < 0 ||
+                        parsedReset > MAX_CRASH_RETRY_RESET_MINUTES
+                    ) {
+                        return sendJson(res, 400, {
+                            error: `crashRetryResetMinutes must be an integer between 0 and ${MAX_CRASH_RETRY_RESET_MINUTES}.`,
+                        });
+                    }
+                    crashRetryResetMinutes = processManager.setCrashRetryResetMinutes(parsedReset);
+                }
                 const maxCrashRetries = processManager.setMaxCrashRetries(parsed);
-                return sendJson(res, 200, { settings: { maxCrashRetries } });
+                return sendJson(res, 200, { settings: { maxCrashRetries, crashRetryResetMinutes } });
             }
 
             if (method === "GET" && pathname === "/internal/docker/check") {

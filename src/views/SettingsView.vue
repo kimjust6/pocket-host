@@ -5,6 +5,7 @@ import { useHostStore } from '../stores/host';
 const hostStore = useHostStore();
 
 const maxCrashRetries = ref(3);
+const crashRetryResetMinutes = ref(0);
 const statusMessage = ref('');
 const errorMessage = ref('');
 
@@ -16,11 +17,33 @@ const PRESETS = [
     { label: '10', value: 10 },
 ];
 
+const RESET_PRESETS = [
+    { label: 'Off (0)', value: 0 },
+    { label: '15m', value: 15 },
+    { label: '30m', value: 30 },
+    { label: '1h (60m)', value: 60 },
+    { label: '6h (360m)', value: 360 },
+    { label: '24h (1440m)', value: 1440 },
+];
+
+function formatResetLabel(minutes) {
+    const m = Number(minutes) || 0;
+    if (m <= 0) return 'Reset Disabled';
+    if (m % 60 === 0) {
+        const h = m / 60;
+        return `Resets every ${h} ${h === 1 ? 'hour' : 'hours'}`;
+    }
+    return `Resets every ${m} min`;
+}
+
 async function loadSettings() {
     errorMessage.value = '';
     try {
         const settings = await hostStore.fetchSettings();
         maxCrashRetries.value = Number.isInteger(settings?.maxCrashRetries) ? settings.maxCrashRetries : 3;
+        crashRetryResetMinutes.value = Number.isInteger(settings?.crashRetryResetMinutes)
+            ? settings.crashRetryResetMinutes
+            : 0;
     } catch (err) {
         errorMessage.value = err?.message || 'Failed to load global settings.';
     }
@@ -36,13 +59,23 @@ async function handleSave() {
         return;
     }
 
+    const parsedReset = Number(crashRetryResetMinutes.value);
+    if (!Number.isFinite(parsedReset) || !Number.isInteger(parsedReset) || parsedReset < 0 || parsedReset > 10080) {
+        errorMessage.value = 'Reset timer must be a whole number of minutes between 0 and 10080.';
+        return;
+    }
+
     try {
-        const res = await hostStore.saveSettings({ maxCrashRetries: parsed });
+        const res = await hostStore.saveSettings({
+            maxCrashRetries: parsed,
+            crashRetryResetMinutes: parsedReset,
+        });
         maxCrashRetries.value = res?.settings?.maxCrashRetries ?? parsed;
+        crashRetryResetMinutes.value = res?.settings?.crashRetryResetMinutes ?? parsedReset;
         if (res?.supervisorSynced === false) {
             statusMessage.value = 'Settings saved to database, but Supervisor could not be reached for live sync.';
         } else {
-            statusMessage.value = `Saved global settings (max crash retries: ${maxCrashRetries.value}).`;
+            statusMessage.value = `Saved global settings (max crash retries: ${maxCrashRetries.value}, reset timer: ${crashRetryResetMinutes.value}m).`;
         }
     } catch (err) {
         errorMessage.value = err?.message || 'Failed to save global settings.';
@@ -81,45 +114,92 @@ onMounted(() => {
                             Automatically restart a PocketBase instance when it crashes or exits with an error.
                         </p>
                     </div>
-                    <span class="badge badge-outline badge-sm">
-                        {{ maxCrashRetries === 0 ? 'Retries Disabled' : `Up to ${maxCrashRetries} ${maxCrashRetries === 1 ? 'retry' : 'retries'}` }}
-                    </span>
-                </div>
-
-                <div class="form-control w-full max-w-sm">
-                    <label class="label" for="max-crash-retries-input">
-                        <span class="label-text font-medium">Max Crash Retries</span>
-                    </label>
-                    <input
-                        id="max-crash-retries-input"
-                        v-model.number="maxCrashRetries"
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="1"
-                        class="input input-bordered input-sm w-full font-mono"
-                        :disabled="hostStore.loadingSettings || hostStore.savingSettings"
-                    />
-                    <label class="label">
-                        <span class="label-text-alt opacity-70">
-                            Enter 0 to disable automatic retries, or 1–100 for exponential-backoff restart attempts.
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="badge badge-outline badge-sm">
+                            {{ maxCrashRetries === 0 ? 'Retries Disabled' : `Up to ${maxCrashRetries} ${maxCrashRetries === 1 ? 'retry' : 'retries'}` }}
                         </span>
-                    </label>
+                        <span class="badge badge-ghost badge-sm">
+                            {{ formatResetLabel(crashRetryResetMinutes) }}
+                        </span>
+                    </div>
                 </div>
 
-                <div class="flex flex-wrap items-center gap-2">
-                    <span class="text-xs opacity-70 mr-1">Quick select:</span>
-                    <button
-                        v-for="preset in PRESETS"
-                        :key="preset.value"
-                        type="button"
-                        class="btn btn-xs"
-                        :class="maxCrashRetries === preset.value ? 'btn-primary' : 'btn-outline'"
-                        :disabled="hostStore.loadingSettings || hostStore.savingSettings"
-                        @click="maxCrashRetries = preset.value"
-                    >
-                        {{ preset.label }}
-                    </button>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div class="space-y-3">
+                        <div class="form-control w-full">
+                            <label class="label" for="max-crash-retries-input">
+                                <span class="label-text font-medium">Max Crash Retries</span>
+                            </label>
+                            <input
+                                id="max-crash-retries-input"
+                                v-model.number="maxCrashRetries"
+                                type="number"
+                                min="0"
+                                max="100"
+                                step="1"
+                                class="input input-bordered input-sm w-full font-mono bg-base-100"
+                                :disabled="hostStore.loadingSettings || hostStore.savingSettings"
+                            />
+                            <label class="label">
+                                <span class="label-text-alt opacity-70">
+                                    Enter 0 to disable automatic retries, or 1–100 for exponential-backoff restart attempts.
+                                </span>
+                            </label>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="text-xs opacity-70 mr-1">Quick select:</span>
+                            <button
+                                v-for="preset in PRESETS"
+                                :key="preset.value"
+                                type="button"
+                                class="btn btn-xs"
+                                :class="maxCrashRetries === preset.value ? 'btn-primary' : 'btn-outline'"
+                                :disabled="hostStore.loadingSettings || hostStore.savingSettings"
+                                @click="maxCrashRetries = preset.value"
+                            >
+                                {{ preset.label }}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="space-y-3">
+                        <div class="form-control w-full">
+                            <label class="label" for="crash-retry-reset-minutes-input">
+                                <span class="label-text font-medium">Retry Reset Timer (minutes)</span>
+                            </label>
+                            <input
+                                id="crash-retry-reset-minutes-input"
+                                v-model.number="crashRetryResetMinutes"
+                                type="number"
+                                min="0"
+                                max="10080"
+                                step="1"
+                                class="input input-bordered input-sm w-full font-mono bg-base-100"
+                                :disabled="hostStore.loadingSettings || hostStore.savingSettings"
+                            />
+                            <label class="label">
+                                <span class="label-text-alt opacity-70">
+                                    After retries are exhausted, wait this many minutes before resetting the counter and trying again (0 = off, 60 = 1 hour).
+                                </span>
+                            </label>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="text-xs opacity-70 mr-1">Quick select:</span>
+                            <button
+                                v-for="preset in RESET_PRESETS"
+                                :key="preset.value"
+                                type="button"
+                                class="btn btn-xs"
+                                :class="crashRetryResetMinutes === preset.value ? 'btn-primary' : 'btn-outline'"
+                                :disabled="hostStore.loadingSettings || hostStore.savingSettings"
+                                @click="crashRetryResetMinutes = preset.value"
+                            >
+                                {{ preset.label }}
+                            </button>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="card-actions justify-end pt-2 border-t border-base-content/10">

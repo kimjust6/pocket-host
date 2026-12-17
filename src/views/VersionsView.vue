@@ -5,6 +5,7 @@ import { useHostStore } from '../stores/host';
 const hostStore = useHostStore();
 const actionMessage = ref('');
 const actionError = ref('');
+const confirmPruneVersion = ref(null);
 
 function formatBytes(bytes) {
     if (!bytes) return '—';
@@ -38,6 +39,7 @@ async function handleDownload(version) {
 async function handleDelete(version) {
     actionError.value = '';
     actionMessage.value = '';
+    confirmPruneVersion.value = null;
     try {
         await hostStore.deleteVersion(version);
         actionMessage.value = `Removed cached binary v${version}.`;
@@ -123,7 +125,7 @@ async function handleUpgradeLatest() {
                             <template v-if="v.sizeBytes"> · {{ formatBytes(v.sizeBytes) }}</template>
                         </p>
                     </div>
-                    <div class="shrink-0">
+                    <div class="shrink-0 flex items-center gap-1">
                         <button
                             v-if="!v.isDownloaded"
                             type="button"
@@ -134,12 +136,29 @@ async function handleUpgradeLatest() {
                             <span v-if="hostStore.busyVersions[v.version]" class="loading loading-spinner loading-xs"></span>
                             Download
                         </button>
+                        <template v-else-if="confirmPruneVersion === v.version">
+                            <button
+                                type="button"
+                                class="btn btn-error btn-xs"
+                                :disabled="hostStore.busyVersions[v.version]"
+                                @click="handleDelete(v.version)"
+                            >
+                                Confirm
+                            </button>
+                            <button
+                                type="button"
+                                class="btn btn-ghost btn-xs"
+                                @click="confirmPruneVersion = null"
+                            >
+                                Cancel
+                            </button>
+                        </template>
                         <button
                             v-else
                             type="button"
                             class="btn btn-ghost btn-xs text-error"
                             :disabled="hostStore.busyVersions[v.version]"
-                            @click="handleDelete(v.version)"
+                            @click="confirmPruneVersion = v.version"
                         >
                             <span v-if="hostStore.busyVersions[v.version]" class="loading loading-spinner loading-xs"></span>
                             Prune
@@ -179,7 +198,7 @@ async function handleUpgradeLatest() {
                                 <span v-else class="badge badge-ghost badge-sm">Remote</span>
                             </td>
                             <td class="font-mono text-xs">{{ formatBytes(v.sizeBytes) }}</td>
-                            <td class="text-right space-x-2">
+                            <td class="text-right space-x-2 whitespace-nowrap">
                                 <button
                                     v-if="!v.isDownloaded"
                                     type="button"
@@ -190,12 +209,29 @@ async function handleUpgradeLatest() {
                                     <span v-if="hostStore.busyVersions[v.version]" class="loading loading-spinner loading-xs"></span>
                                     Download
                                 </button>
+                                <template v-else-if="confirmPruneVersion === v.version">
+                                    <button
+                                        type="button"
+                                        class="btn btn-error btn-xs"
+                                        :disabled="hostStore.busyVersions[v.version]"
+                                        @click="handleDelete(v.version)"
+                                    >
+                                        Confirm
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="btn btn-ghost btn-xs"
+                                        @click="confirmPruneVersion = null"
+                                    >
+                                        Cancel
+                                    </button>
+                                </template>
                                 <button
                                     v-else
                                     type="button"
                                     class="btn btn-ghost btn-xs text-error"
                                     :disabled="hostStore.busyVersions[v.version]"
-                                    @click="handleDelete(v.version)"
+                                    @click="confirmPruneVersion = v.version"
                                 >
                                     Prune
                                 </button>

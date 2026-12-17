@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '../stores/auth';
+import AppIcon from '../components/layout/AppIcon.vue';
 
 const router = useRouter();
 const authStore = useAuthStore();
@@ -80,12 +81,12 @@ async function handleSubmit() {
                             />
                             <button
                                 type="button"
-                                class="btn btn-outline border-base-content/20 join-item px-3 text-xs"
+                                class="btn btn-outline border-base-content/20 join-item px-3"
                                 :aria-label="showPassword ? 'Hide password' : 'Show password'"
                                 :aria-pressed="showPassword"
                                 @click="showPassword = !showPassword"
                             >
-                                {{ showPassword ? 'Hide' : 'Show' }}
+                                <AppIcon :name="showPassword ? 'eye-off' : 'eye'" />
                             </button>
                         </div>
                     </div>

@@ -3,6 +3,8 @@ import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useConfigStore } from '../stores/config';
 import { useHostStore } from '../stores/host';
+import { useToastStore } from '../stores/toast';
+import AppIcon from '../components/layout/AppIcon.vue';
 import CreateInstanceModal from '../components/CreateInstanceModal.vue';
 import InstanceDetailDrawer from '../components/InstanceDetailDrawer.vue';
 
@@ -12,6 +14,7 @@ const route = useRoute();
 const router = useRouter();
 const configStore = useConfigStore();
 const hostStore = useHostStore();
+const toastStore = useToastStore();
 
 const createSubmitting = ref(false);
 const createError = ref('');
@@ -118,6 +121,23 @@ function statusBadgeClass(status) {
     return 'badge-ghost';
 }
 
+function statusDotClass(status) {
+    if (status === 'running') return 'bg-success animate-pulse';
+    if (status === 'starting') return 'bg-warning animate-pulse';
+    if (status === 'error') return 'bg-error';
+    return 'bg-base-content/30';
+}
+
+async function handleInstanceAction(slug, action) {
+    try {
+        await hostStore.runInstanceAction(slug, action);
+        const verb = action === 'start' ? 'Started' : action === 'stop' ? 'Stopped' : 'Restarted';
+        toastStore.success(`${verb} "${slug}".`);
+    } catch (err) {
+        toastStore.error(err?.message || `Failed to ${action} "${slug}".`);
+    }
+}
+
 function formatUptime(seconds) {
     const s = Number(seconds) || 0;
     if (s <= 0) return '—';
@@ -140,8 +160,9 @@ async function handleCreate(payload) {
     createError.value = '';
     createSubmitting.value = true;
     try {
-        await hostStore.createInstance(payload);
+        const created = await hostStore.createInstance(payload);
         closeCreateModal();
+        toastStore.success(`Created instance "${created?.slug || payload.slug}".`);
     } catch (err) {
         createError.value = err.message || 'Failed to create instance.';
     } finally {
@@ -151,25 +172,46 @@ async function handleCreate(payload) {
 
 async function handleUpdate(slug, payload) {
     actionMessage.value = '';
-    await hostStore.updateInstance(slug, payload);
-    actionMessage.value = `Updated "${slug}".`;
+    try {
+        await hostStore.updateInstance(slug, payload);
+        actionMessage.value = `Updated "${slug}".`;
+        toastStore.success(`Updated "${slug}".`);
+    } catch (err) {
+        toastStore.error(err?.message || `Failed to update "${slug}".`);
+    }
 }
 
 async function handleBackup(slug, done) {
-    const res = await hostStore.backupInstance(slug);
-    if (typeof done === 'function') done(res);
+    try {
+        const res = await hostStore.backupInstance(slug);
+        if (typeof done === 'function') done(res);
+        toastStore.success(res?.backupFile ? `Backup saved: ${res.backupFile}` : `Backup complete for "${slug}".`);
+    } catch (err) {
+        toastStore.error(err?.message || `Backup failed for "${slug}".`);
+    }
 }
 
 async function handleDelete(slug, deleteFiles) {
-    await hostStore.deleteInstance(slug, deleteFiles);
-    closeInstanceDrawer();
-    actionMessage.value = `Deleted "${slug}".`;
+    try {
+        await hostStore.deleteInstance(slug, deleteFiles);
+        closeInstanceDrawer();
+        actionMessage.value = `Deleted "${slug}".`;
+        toastStore.success(`Deleted "${slug}".`);
+    } catch (err) {
+        toastStore.error(err?.message || `Failed to delete "${slug}".`);
+    }
 }
 
 async function handleUpgradeAll() {
     actionMessage.value = '';
-    const res = await hostStore.upgradeAllLatest();
-    actionMessage.value = `Checked latest releases (v${res?.latestVersion || 'unknown'}).`;
+    try {
+        const res = await hostStore.upgradeAllLatest();
+        const msg = `Checked latest releases (v${res?.latestVersion || 'unknown'}).`;
+        actionMessage.value = msg;
+        toastStore.success(msg);
+    } catch (err) {
+        toastStore.error(err?.message || 'Failed to upgrade latest instances.');
+    }
 }
 
 async function handleCheckDockerRelease() {
@@ -203,59 +245,123 @@ async function handleUpdateDockerImage() {
 
 <template>
     <section class="mx-auto max-w-6xl px-4 space-y-6">
-        <!-- Header -->
-        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div>
-                <h1 class="text-2xl font-bold text-base-content">PocketBase Instances</h1>
-                <p class="text-sm opacity-70">
-                    Manage isolated PocketBase backends under <code>/data/instances/&lt;slug&gt;</code>.
-                </p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-                <button
-                    v-if="hostStore.latestTrackedCount > 0"
-                    type="button"
-                    class="btn btn-outline btn-sm"
-                    :disabled="hostStore.upgradingAll"
-                    @click="handleUpgradeAll"
-                >
-                    <span v-if="hostStore.upgradingAll" class="loading loading-spinner loading-xs"></span>
-                    Upgrade Latest ({{ hostStore.outdatedLatestCount }} pending)
-                </button>
-                <button type="button" class="btn btn-ghost btn-sm" :disabled="hostStore.loadingInstances" @click="loadData">
-                    Refresh
-                </button>
-                <button type="button" class="btn btn-primary btn-sm" @click="openCreateModal">
-                    + New Instance
-                </button>
+        <!-- Header & Host Image Controls -->
+        <div class="card bg-base-200 border border-base-content/10 p-4">
+            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <div class="space-y-2 min-w-0">
+                    <div>
+                        <h1 class="text-xl sm:text-2xl font-bold text-base-content tracking-tight">PocketBase Instances</h1>
+                        <p class="text-xs opacity-70 mt-0.5">
+                            Manage isolated backends under <code>/data/instances/&lt;slug&gt;</code>.
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button
+                            v-if="hostStore.latestTrackedCount > 0"
+                            type="button"
+                            class="btn btn-outline btn-sm gap-1.5"
+                            :disabled="hostStore.upgradingAll"
+                            @click="handleUpgradeAll"
+                        >
+                            <span v-if="hostStore.upgradingAll" class="loading loading-spinner loading-xs"></span>
+                            Upgrade Latest ({{ hostStore.outdatedLatestCount }} pending)
+                        </button>
+                        <button type="button" class="btn btn-ghost btn-sm gap-1.5" :disabled="hostStore.loadingInstances" @click="loadData">
+                            <span v-if="hostStore.loadingInstances" class="loading loading-spinner loading-xs"></span>
+                            <AppIcon v-else name="refresh" icon-class="h-3.5 w-3.5" />
+                            Refresh
+                        </button>
+                        <button type="button" class="btn btn-primary btn-sm" @click="openCreateModal">
+                            + New Instance
+                        </button>
+                    </div>
+                </div>
+
+                <div class="pt-3 border-t border-base-content/10 lg:pt-0 lg:border-t-0 lg:border-l lg:pl-4 space-y-2 min-w-0 lg:text-right">
+                    <div class="space-y-0.5">
+                        <div class="flex items-center lg:justify-end gap-2 flex-wrap">
+                            <span class="text-xs font-semibold text-base-content">Docker Image</span>
+                            <code class="text-xs opacity-75 break-all">{{ hostStore.dockerStatus?.image || 'mletemps/pocket-host' }}</code>
+                            <span
+                                v-if="hostStore.dockerStatus?.updateAvailable"
+                                class="badge badge-warning badge-sm"
+                            >
+                                Update available: v{{ hostStore.dockerStatus.latestVersion }}
+                            </span>
+                            <span
+                                v-else-if="hostStore.dockerStatus && hostStore.dockerStatus.latestVersion"
+                                class="badge badge-success badge-sm"
+                            >
+                                v{{ hostStore.dockerStatus.currentVersion }} (up to date)
+                            </span>
+                        </div>
+                        <p class="text-xs opacity-70">
+                            <template v-if="hostStore.dockerStatus">
+                                Running <span class="font-mono">v{{ hostStore.dockerStatus.currentVersion }}</span>
+                                <template v-if="hostStore.dockerStatus.latestVersion">
+                                    · Latest <span class="font-mono">v{{ hostStore.dockerStatus.latestVersion }}</span>
+                                </template>
+                            </template>
+                            <template v-else>
+                                Check Docker Hub for releases and trigger image updates.
+                            </template>
+                        </p>
+                    </div>
+                    <div class="flex items-center lg:justify-end gap-2 flex-wrap">
+                        <button
+                            type="button"
+                            class="btn btn-outline btn-xs sm:btn-sm"
+                            :disabled="hostStore.checkingDocker || hostStore.updatingDocker"
+                            @click="handleCheckDockerRelease"
+                        >
+                            <span v-if="hostStore.checkingDocker" class="loading loading-spinner loading-xs"></span>
+                            Check Docker Release
+                        </button>
+                        <button
+                            type="button"
+                            class="btn btn-secondary btn-xs sm:btn-sm"
+                            :disabled="hostStore.updatingDocker || hostStore.checkingDocker"
+                            @click="handleUpdateDockerImage"
+                        >
+                            <span v-if="hostStore.updatingDocker" class="loading loading-spinner loading-xs"></span>
+                            Upgrade Docker Image
+                        </button>
+                    </div>
+                </div>
             </div>
         </div>
 
         <!-- Summary Stats -->
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div class="card bg-base-200 border border-base-content/10">
-                <div class="card-body p-4">
-                    <span class="text-xs uppercase tracking-wider opacity-60">Instances</span>
+                <div class="card-body p-4 gap-1">
+                    <span class="text-[11px] font-semibold uppercase tracking-wider opacity-60">Instances</span>
                     <span class="text-2xl font-bold">{{ hostStore.instances.length }}</span>
                 </div>
             </div>
             <div class="card bg-base-200 border border-base-content/10">
-                <div class="card-body p-4">
-                    <span class="text-xs uppercase tracking-wider opacity-60">Running</span>
-                    <span class="text-2xl font-bold text-success">{{ hostStore.runningCount }}</span>
+                <div class="card-body p-4 gap-1">
+                    <span class="text-[11px] font-semibold uppercase tracking-wider opacity-60">Running</span>
+                    <div class="flex items-center gap-2">
+                        <span
+                            class="inline-block h-2.5 w-2.5 rounded-full"
+                            :class="hostStore.runningCount > 0 ? 'bg-success animate-pulse' : 'bg-base-content/30'"
+                        ></span>
+                        <span class="text-2xl font-bold text-success">{{ hostStore.runningCount }}</span>
+                    </div>
                 </div>
             </div>
             <div class="card bg-base-200 border border-base-content/10">
-                <div class="card-body p-4">
-                    <span class="text-xs uppercase tracking-wider opacity-60">Latest Release</span>
+                <div class="card-body p-4 gap-1">
+                    <span class="text-[11px] font-semibold uppercase tracking-wider opacity-60">Latest Release</span>
                     <span class="text-2xl font-bold font-mono">
                         {{ hostStore.latestVersion ? `v${hostStore.latestVersion}` : '—' }}
                     </span>
                 </div>
             </div>
             <div class="card bg-base-200 border border-base-content/10">
-                <div class="card-body p-4">
-                    <span class="text-xs uppercase tracking-wider opacity-60">Routing Mode</span>
+                <div class="card-body p-4 gap-1">
+                    <span class="text-[11px] font-semibold uppercase tracking-wider opacity-60">Routing Mode</span>
                     <span class="text-lg font-semibold capitalize">
                         {{ configStore.routingMode }}
                         <span v-if="configStore.baseDomain" class="block text-xs font-mono opacity-70 truncate">
@@ -281,78 +387,26 @@ async function handleUpdateDockerImage() {
             <button type="button" class="btn btn-ghost btn-xs btn-square shrink-0" aria-label="Dismiss message" @click="actionMessage = ''">✕</button>
         </div>
 
-        <div class="card bg-base-200 border border-base-content/10 p-4">
-            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                <div class="space-y-1 min-w-0">
-                    <div class="flex items-center gap-2 flex-wrap">
-                        <h2 class="text-base font-semibold text-base-content">PocketHost Docker Image</h2>
-                        <code class="text-xs opacity-75 break-all">{{ hostStore.dockerStatus?.image || 'mletemps/pocket-host' }}</code>
-                        <span
-                            v-if="hostStore.dockerStatus?.updateAvailable"
-                            class="badge badge-warning badge-sm"
-                        >
-                            Update available: v{{ hostStore.dockerStatus.latestVersion }}
-                        </span>
-                        <span
-                            v-else-if="hostStore.dockerStatus && hostStore.dockerStatus.latestVersion"
-                            class="badge badge-success badge-sm"
-                        >
-                            Up to date (v{{ hostStore.dockerStatus.currentVersion }})
-                        </span>
-                    </div>
-                    <p class="text-xs opacity-70">
-                        <template v-if="hostStore.dockerStatus">
-                            Running <span class="font-mono">v{{ hostStore.dockerStatus.currentVersion }}</span>
-                            <template v-if="hostStore.dockerStatus.latestVersion">
-                                · Latest on Docker Hub: <span class="font-mono">v{{ hostStore.dockerStatus.latestVersion }}</span>
-                            </template>
-                            <template v-if="hostStore.dockerStatus.lastUpdated">
-                                · Published {{ hostStore.dockerStatus.lastUpdated.slice(0, 10) }}
-                            </template>
-                        </template>
-                        <template v-else>
-                            Check Docker Hub for new releases of <code>mletemps/pocket-host</code> and trigger an image update.
-                        </template>
-                    </p>
-                </div>
-                <div class="flex items-center gap-2 flex-wrap">
-                    <button
-                        type="button"
-                        class="btn btn-outline btn-sm"
-                        :disabled="hostStore.checkingDocker || hostStore.updatingDocker"
-                        @click="handleCheckDockerRelease"
-                    >
-                        <span v-if="hostStore.checkingDocker" class="loading loading-spinner loading-xs"></span>
-                        Check Docker Release
-                    </button>
-                    <button
-                        type="button"
-                        class="btn btn-secondary btn-sm"
-                        :disabled="hostStore.updatingDocker || hostStore.checkingDocker"
-                        @click="handleUpdateDockerImage"
-                    >
-                        <span v-if="hostStore.updatingDocker" class="loading loading-spinner loading-xs"></span>
-                        Upgrade Docker Image
-                    </button>
-                </div>
-            </div>
-        </div>
-
         <!-- Instance List -->
         <div v-if="hostStore.loadingInstances && hostStore.instances.length === 0" class="py-16 text-center">
             <span class="loading loading-spinner loading-md text-primary"></span>
+            <p class="text-xs opacity-65 mt-2">Loading instances…</p>
         </div>
 
         <div
             v-else-if="hostStore.instances.length === 0"
             class="card bg-base-200 border border-dashed border-base-content/20 text-center py-14 px-6"
         >
+            <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                <AppIcon name="server" icon-class="h-6 w-6" />
+            </div>
             <h2 class="text-lg font-semibold">No PocketBase instances yet</h2>
-            <p class="text-sm opacity-70 mt-1">
+            <p class="text-sm opacity-70 mt-1 max-w-md mx-auto">
                 Spin up your first isolated PocketBase server with pinned or auto-updating versions.
             </p>
             <div class="mt-4">
-                <button type="button" class="btn btn-primary btn-sm" @click="openCreateModal">
+                <button type="button" class="btn btn-primary btn-sm gap-1.5" @click="openCreateModal">
+                    <AppIcon name="plus" icon-class="h-4 w-4" />
                     Create First Instance
                 </button>
             </div>
@@ -366,13 +420,13 @@ async function handleUpdateDockerImage() {
                         type="search"
                         aria-label="Search instances"
                         placeholder="Search by name, slug, port, domain, or description..."
-                        class="input input-bordered input-sm flex-1"
+                        class="input input-bordered input-sm flex-1 bg-base-100"
                     />
                     <div class="flex flex-wrap items-center gap-2">
                         <select
                             v-model="statusFilter"
                             aria-label="Filter by status"
-                            class="select select-bordered select-sm flex-1 sm:flex-none min-w-[8rem]"
+                            class="select select-bordered select-sm flex-1 sm:flex-none min-w-[8rem] bg-base-100"
                         >
                             <option value="all">All statuses</option>
                             <option value="running">Running</option>
@@ -383,7 +437,7 @@ async function handleUpdateDockerImage() {
                         <select
                             v-model="versionModeFilter"
                             aria-label="Filter by version mode"
-                            class="select select-bordered select-sm flex-1 sm:flex-none min-w-[8rem]"
+                            class="select select-bordered select-sm flex-1 sm:flex-none min-w-[8rem] bg-base-100"
                         >
                             <option value="all">All modes</option>
                             <option value="latest">Latest</option>
@@ -420,106 +474,113 @@ async function handleUpdateDockerImage() {
             <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <article
                     v-for="inst in filteredInstances"
-                :key="inst.slug"
-                class="card bg-base-200 border border-base-content/10 hover:border-primary/40 transition-colors"
-            >
-                <div class="card-body p-4 sm:p-5 space-y-3">
-                    <div class="flex items-start justify-between gap-3">
-                        <div class="min-w-0 flex-1">
-                            <h2 class="font-bold text-lg text-base-content truncate">{{ inst.name }}</h2>
-                            <p class="text-xs font-mono opacity-70 truncate">/data/instances/{{ inst.slug }} · :{{ inst.port }}</p>
-                            <p v-if="inst.description" class="text-xs opacity-75 mt-1 line-clamp-2">{{ inst.description }}</p>
-                        </div>
-                        <span class="badge badge-sm uppercase font-semibold shrink-0" :class="statusBadgeClass(inst.status)">
-                            {{ inst.status }}
-                        </span>
-                    </div>
-
-                    <div class="flex flex-wrap items-center gap-2 text-xs">
-                        <span class="badge badge-outline font-mono">
-                            {{ inst.versionMode === 'latest' ? 'latest' : 'pinned' }}
-                            <template v-if="inst.resolvedVersion || inst.pinnedVersion">
-                                · v{{ inst.resolvedVersion || inst.pinnedVersion }}
-                            </template>
-                        </span>
-                        <span
-                            v-if="inst.versionMode === 'latest' && hostStore.latestVersion && inst.resolvedVersion && inst.resolvedVersion !== hostStore.latestVersion"
-                            class="badge badge-warning badge-sm"
-                        >
-                            Update → v{{ hostStore.latestVersion }}
-                        </span>
-                        <span v-if="inst.autostart" class="badge badge-ghost badge-sm">Autostart</span>
-                        <span v-if="inst.status === 'running'" class="opacity-70 ml-auto font-mono">
-                            up {{ formatUptime(inst.uptimeSeconds) }}
-                        </span>
-                    </div>
-
-                    <p v-if="inst.lastError" class="text-xs text-error font-mono bg-error/10 rounded-lg px-2.5 py-1.5">
-                        {{ inst.lastError }}
-                    </p>
-
-                    <div class="card-actions justify-between items-center flex-wrap gap-2 pt-2 border-t border-base-content/10">
-                        <div class="flex flex-wrap items-center gap-1.5">
-                            <button
-                                v-if="inst.status !== 'running'"
-                                type="button"
-                                class="btn btn-success btn-xs"
-                                :disabled="hostStore.busySlugs[inst.slug]"
-                                @click="hostStore.runInstanceAction(inst.slug, 'start')"
-                            >
-                                Start
-                            </button>
-                            <button
-                                v-else
-                                type="button"
-                                class="btn btn-warning btn-xs"
-                                :disabled="hostStore.busySlugs[inst.slug]"
-                                @click="hostStore.runInstanceAction(inst.slug, 'stop')"
-                            >
-                                Stop
-                            </button>
-                            <button
-                                type="button"
-                                class="btn btn-ghost btn-xs"
-                                :disabled="hostStore.busySlugs[inst.slug]"
-                                @click="hostStore.runInstanceAction(inst.slug, 'restart')"
-                            >
-                                Restart
-                            </button>
-                            <button
-                                type="button"
-                                class="btn btn-ghost btn-xs"
-                                @click="openInstanceDrawer(inst.slug)"
-                            >
-                                Logs &amp; Settings
-                            </button>
+                    :key="inst.slug"
+                    class="card bg-base-200 border border-base-content/10 hover:border-primary/40 transition-all shadow-sm hover:shadow-md"
+                >
+                    <div class="card-body p-4 sm:p-5 space-y-3">
+                        <div class="flex items-start justify-between gap-3">
+                            <div class="min-w-0 flex-1">
+                                <div class="flex items-center gap-2">
+                                    <span class="inline-block h-2 w-2 rounded-full shrink-0" :class="statusDotClass(inst.status)"></span>
+                                    <h2 class="font-bold text-lg text-base-content truncate">{{ inst.name }}</h2>
+                                </div>
+                                <p class="text-xs font-mono opacity-70 truncate mt-0.5">/data/instances/{{ inst.slug }} · :{{ inst.port }}</p>
+                                <p v-if="inst.description" class="text-xs opacity-75 mt-1.5 line-clamp-2">{{ inst.description }}</p>
+                            </div>
+                            <span class="badge badge-sm uppercase font-semibold shrink-0" :class="statusBadgeClass(inst.status)">
+                                {{ inst.status }}
+                            </span>
                         </div>
 
-                        <div v-if="inst.status === 'running'" class="flex items-center gap-1.5 flex-wrap justify-end">
-                            <a
-                                v-if="configStore.getInstanceLocalUrl(inst)"
-                                :href="`${configStore.getInstanceLocalUrl(inst)}/_/`"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                class="btn btn-primary btn-outline btn-xs"
-                                :title="`${configStore.getInstanceLocalUrl(inst)}/_/`"
+                        <div class="flex flex-wrap items-center gap-2 text-xs">
+                            <span class="badge badge-outline font-mono">
+                                {{ inst.versionMode === 'latest' ? 'latest' : 'pinned' }}
+                                <template v-if="inst.resolvedVersion || inst.pinnedVersion">
+                                    · v{{ inst.resolvedVersion || inst.pinnedVersion }}
+                                </template>
+                            </span>
+                            <span
+                                v-if="inst.versionMode === 'latest' && hostStore.latestVersion && inst.resolvedVersion && inst.resolvedVersion !== hostStore.latestVersion"
+                                class="badge badge-warning badge-sm"
                             >
-                                Local /_/ ↗
-                            </a>
-                            <a
-                                v-if="configStore.getInstanceNpmUrl(inst)"
-                                :href="`${configStore.getInstanceNpmUrl(inst)}/_/`"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                class="btn btn-secondary btn-outline btn-xs"
-                                :title="`${configStore.getInstanceNpmUrl(inst)}/_/`"
-                            >
-                                Domain /_/ ↗
-                            </a>
+                                Update → v{{ hostStore.latestVersion }}
+                            </span>
+                            <span v-if="inst.autostart" class="badge badge-ghost badge-sm">Autostart</span>
+                            <span v-if="inst.status === 'running'" class="opacity-70 ml-auto font-mono">
+                                up {{ formatUptime(inst.uptimeSeconds) }}
+                            </span>
+                        </div>
+
+                        <p v-if="inst.lastError" class="text-xs text-error font-mono bg-error/10 rounded-lg px-2.5 py-1.5 break-words">
+                            {{ inst.lastError }}
+                        </p>
+
+                        <div class="card-actions justify-between items-center flex-wrap gap-2 pt-2.5 border-t border-base-content/10">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <button
+                                    v-if="inst.status !== 'running'"
+                                    type="button"
+                                    class="btn btn-success btn-xs gap-1"
+                                    :disabled="hostStore.busySlugs[inst.slug]"
+                                    @click="handleInstanceAction(inst.slug, 'start')"
+                                >
+                                    <AppIcon name="play" icon-class="h-3 w-3" />
+                                    Start
+                                </button>
+                                <button
+                                    v-else
+                                    type="button"
+                                    class="btn btn-warning btn-xs gap-1"
+                                    :disabled="hostStore.busySlugs[inst.slug]"
+                                    @click="handleInstanceAction(inst.slug, 'stop')"
+                                >
+                                    <AppIcon name="square" icon-class="h-3 w-3" />
+                                    Stop
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn btn-ghost btn-xs gap-1"
+                                    :disabled="hostStore.busySlugs[inst.slug]"
+                                    @click="handleInstanceAction(inst.slug, 'restart')"
+                                >
+                                    <AppIcon name="rotate-cw" icon-class="h-3 w-3" />
+                                    Restart
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn btn-ghost btn-xs gap-1"
+                                    @click="openInstanceDrawer(inst.slug)"
+                                >
+                                    <AppIcon name="terminal" icon-class="h-3 w-3" />
+                                    Logs &amp; Settings
+                                </button>
+                            </div>
+
+                            <div v-if="inst.status === 'running'" class="flex items-center gap-1.5 flex-wrap justify-end">
+                                <a
+                                    v-if="configStore.getInstanceLocalUrl(inst)"
+                                    :href="`${configStore.getInstanceLocalUrl(inst)}/_/`"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="btn btn-primary btn-outline btn-xs"
+                                    :title="`${configStore.getInstanceLocalUrl(inst)}/_/`"
+                                >
+                                    Local /_/ ↗
+                                </a>
+                                <a
+                                    v-if="configStore.getInstanceNpmUrl(inst)"
+                                    :href="`${configStore.getInstanceNpmUrl(inst)}/_/`"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="btn btn-secondary btn-outline btn-xs"
+                                    :title="`${configStore.getInstanceNpmUrl(inst)}/_/`"
+                                >
+                                    Domain /_/ ↗
+                                </a>
+                            </div>
                         </div>
                     </div>
-                </div>
-            </article>
+                </article>
             </div>
         </template>
 

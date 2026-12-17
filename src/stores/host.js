@@ -16,7 +16,7 @@ export const useHostStore = defineStore('host', () => {
     const dockerStatus = ref(null);
     const checkingDocker = ref(false);
     const updatingDocker = ref(false);
-    const settings = ref({ maxCrashRetries: 3 });
+    const settings = ref({ maxCrashRetries: 3, crashRetryResetMinutes: 0 });
     const loadingSettings = ref(false);
     const savingSettings = ref(false);
     const busySlugs = ref({});
