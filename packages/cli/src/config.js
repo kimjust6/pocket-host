@@ -1,6 +1,10 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+let dotenv = null;
+try {
+    dotenv = require("dotenv");
+} catch (_) {}
 
 const PROJECT_RC_FILE = ".pockethostrc.json";
 
@@ -104,7 +108,7 @@ function readProjectConfig(cwd = process.cwd(), explicitConfigPath = "") {
 
 function readProjectLink(cwd = process.cwd()) {
     const data = readProjectConfig(cwd);
-    return data && typeof data.slug === "string" ? data : null;
+    return data && (typeof data.instance === "string" || typeof data.slug === "string") ? data : null;
 }
 
 function writeProjectConfig(targetPathOrDir, nextConfig, { merge = true } = {}) {
@@ -131,8 +135,23 @@ function writeProjectConfig(targetPathOrDir, nextConfig, { merge = true } = {}) 
     return filePath;
 }
 
-function writeProjectLink(cwd, slug) {
-    return writeProjectConfig(cwd, { slug }, { merge: true });
+function writeProjectLink(cwd, instance) {
+    return writeProjectConfig(cwd, { instance }, { merge: true });
+}
+
+function loadEnvForDir(absCwd, baseDir) {
+    if (!dotenv) return;
+    const candidates = [path.join(absCwd, ".env")];
+    if (baseDir && baseDir !== absCwd) {
+        candidates.push(path.join(baseDir, ".env"));
+    }
+    for (const envPath of candidates) {
+        if (fs.existsSync(envPath)) {
+            try {
+                dotenv.config({ path: envPath, quiet: true });
+            } catch (_) {}
+        }
+    }
 }
 
 /**
@@ -146,16 +165,19 @@ function resolveConnection(overrides = {}, cwd = process.cwd()) {
     const foundProject = findProjectConfig(absCwd, overrides.configPath || "");
     const projectCfg = foundProject?.config || {};
     const baseDir = foundProject?.baseDir || absCwd;
+    loadEnvForDir(absCwd, baseDir);
 
     const host =
         overrides.host ||
         process.env.POCKETHOST_HOST ||
+        projectCfg.sftpHost ||
         projectCfg.host ||
         globalCfg.host ||
         "127.0.0.1";
     const port = Number(
         overrides.port ||
             process.env.POCKETHOST_SFTP_PORT ||
+            projectCfg.sftpPort ||
             projectCfg.port ||
             globalCfg.port ||
             2222
@@ -163,6 +185,7 @@ function resolveConnection(overrides = {}, cwd = process.cwd()) {
     const httpUrl = (
         overrides.httpUrl ||
         process.env.POCKETHOST_URL ||
+        projectCfg.controlPanelUrl ||
         projectCfg.httpUrl ||
         globalCfg.httpUrl ||
         `http://${host}:8080`
@@ -193,19 +216,35 @@ function resolveConnection(overrides = {}, cwd = process.cwd()) {
     const slug = (
         overrides.slug ||
         process.env.POCKETHOST_SLUG ||
+        projectCfg.instance ||
         projectCfg.slug ||
         ""
     )
         .trim()
         .toLowerCase();
 
-    const dir = overrides.dir
-        ? path.resolve(absCwd, overrides.dir)
-        : process.env.POCKETHOST_PROJECT_DIR
-          ? path.resolve(absCwd, process.env.POCKETHOST_PROJECT_DIR)
-          : typeof projectCfg.dir === "string" && projectCfg.dir.trim()
-            ? path.resolve(baseDir, projectCfg.dir.trim())
-            : absCwd;
+    let dir;
+    if (overrides.dir) {
+        dir = path.resolve(absCwd, overrides.dir);
+    } else if (process.env.POCKETHOST_PROJECT_DIR) {
+        dir = path.resolve(absCwd, process.env.POCKETHOST_PROJECT_DIR);
+    } else if (typeof projectCfg.dir === "string" && projectCfg.dir.trim()) {
+        dir = path.resolve(baseDir, projectCfg.dir.trim());
+    } else if (slug) {
+        const slugInBase = path.resolve(baseDir, slug);
+        const slugInCwd = path.resolve(absCwd, slug);
+        if (path.basename(absCwd).toLowerCase() === slug) {
+            dir = absCwd;
+        } else if (fs.existsSync(slugInBase)) {
+            dir = slugInBase;
+        } else if (fs.existsSync(slugInCwd)) {
+            dir = slugInCwd;
+        } else {
+            dir = absCwd;
+        }
+    } else {
+        dir = absCwd;
+    }
 
     return {
         httpUrl,

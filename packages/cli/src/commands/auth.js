@@ -168,22 +168,17 @@ async function cmdInit(argv) {
         throw new Error("Instance slug is required (--slug <slug> or positional <slug>).");
     }
 
-    if (!dir && stdin.isTTY) {
-        dir = await promptText("Project directory", ".");
-    }
-
     const payload = {
-        slug,
-        dir: dir || ".",
-        ...(conn.host && conn.host !== "127.0.0.1" ? { host: conn.host } : {}),
-        ...(conn.port && conn.port !== 2222 ? { port: conn.port } : {}),
-        ...(conn.httpUrl && conn.httpUrl !== `http://${conn.host}:8080` ? { httpUrl: conn.httpUrl } : {}),
-        restart,
-        clean,
-        prune,
-        skipBuild,
-        skipDeps,
-        includeEnv,
+        instance: slug,
+        ...(dir ? { dir } : {}),
+        ...(conn.host && conn.host !== "127.0.0.1" ? { sftpHost: conn.host } : {}),
+        ...(conn.port && conn.port !== 2222 ? { sftpPort: conn.port } : {}),
+        ...(conn.httpUrl && conn.httpUrl !== `http://${conn.host}:8080` ? { controlPanelUrl: conn.httpUrl } : {}),
+        ...(clean ? { clean: true } : {}),
+        ...(prune === false ? { prune: false } : {}),
+        ...(skipBuild ? { skipBuild: true } : {}),
+        ...(skipDeps ? { skipDeps: true } : {}),
+        ...(includeEnv ? { includeEnv: true } : {}),
     };
 
     const written = writeProjectConfig(targetPath, payload, { merge: false });

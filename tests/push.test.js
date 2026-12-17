@@ -51,7 +51,7 @@ describe("mlt-cli / pocket-host-push CLI", () => {
         assert.equal(opts.prune, true);
         assert.equal(opts.restart, true);
         assert.equal(opts.dryRun, true);
-        assert.equal(parseArgs(["--no-prune"]).prune, false);
+        assert.equal(parseArgs(["--no-prune"]).prune, true);
     });
 
     it("stages pb_hooks, pb_public, and pb_migrations without SQLite db files", () => {
@@ -158,7 +158,7 @@ describe("mlt-cli / pocket-host-push CLI", () => {
             assert.equal(fromSub.httpUrl, "https://host.example.com");
             assert.equal(fromSub.restart, true);
             assert.equal(fromSub.clean, true);
-            assert.equal(fromSub.prune, false);
+            assert.equal(fromSub.prune, true);
             assert.equal(fromSub.skipBuild, true);
             assert.equal(fromSub.skipDeps, true);
             assert.equal(fromSub.includeEnv, true);
@@ -195,9 +195,9 @@ describe("mlt-cli / pocket-host-push CLI", () => {
                 { cwd: tmp, encoding: "utf8" }
             );
             const written = JSON.parse(fs.readFileSync(customCfg, "utf8"));
-            assert.equal(written.slug, "test");
+            assert.equal(written.instance, "test");
             assert.equal(written.dir, "./wedding");
-            assert.equal(written.restart, true);
+            assert.equal(written.restart, undefined);
 
             const parsed = parseArgs(["push", "--config", customCfg], tmp);
             assert.equal(parsed.slug, "test");
@@ -216,21 +216,18 @@ describe("mlt-cli / pocket-host-push CLI", () => {
         }
     });
 
-    it("prompts and writes .pockethostrc.json on push when configuration is missing", async () => {
+    it("prompts and writes minimal .pockethostrc.json on push (deriving dir from slug, forcing restart)", async () => {
         const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ph-prompt-"));
-        const appDir = path.join(tmp, "wedding");
+        const appDir = path.join(tmp, "test-site");
         fs.mkdirSync(path.join(appDir, "pb_hooks"), { recursive: true });
         fs.writeFileSync(path.join(appDir, "pb_hooks", "main.pb.js"), "// hook");
-        fs.writeFileSync(path.join(appDir, "package.json"), JSON.stringify({ name: "wedding", version: "1.0.0" }));
+        fs.writeFileSync(path.join(appDir, "package.json"), JSON.stringify({ name: "test-site", version: "1.0.0" }));
 
         const answers = [
             "test-site",
-            "./wedding",
             "127.0.0.1",
             "2222",
             "http://127.0.0.1:8080",
-            "y",
-            "n",
         ];
         const prompts = [];
         const ask = async (q) => {
@@ -244,16 +241,21 @@ describe("mlt-cli / pocket-host-push CLI", () => {
             const rcPath = path.join(tmp, ".pockethostrc.json");
             assert.equal(fs.existsSync(rcPath), true);
             const saved = JSON.parse(fs.readFileSync(rcPath, "utf8"));
-            assert.equal(saved.slug, "test-site");
-            assert.equal(saved.dir, "./wedding");
-            assert.equal(saved.host, "127.0.0.1");
-            assert.equal(saved.port, 2222);
-            assert.equal(saved.httpUrl, "http://127.0.0.1:8080");
+            assert.equal(saved.instance, "test-site");
+            assert.equal(saved.dir, undefined);
+            assert.equal(saved.sftpHost, "127.0.0.1");
+            assert.equal(saved.sftpPort, 2222);
+            assert.equal(saved.controlPanelUrl, "http://127.0.0.1:8080");
             assert.equal(saved.user, undefined);
             assert.equal(saved.password, undefined);
-            assert.equal(saved.restart, true);
-            assert.equal(saved.clean, false);
-            assert.equal(prompts.length, 7);
+            assert.equal(saved.restart, undefined);
+            assert.equal(saved.clean, undefined);
+            assert.equal(prompts.length, 4);
+
+            // Subsequent parseArgs resolves dir automatically from slug
+            const parsed = parseArgs(["push"], tmp);
+            assert.equal(parsed.dir, appDir);
+            assert.equal(parsed.restart, true);
 
             const emptyTmp = fs.mkdtempSync(path.join(os.tmpdir(), "ph-empty-"));
             try {
@@ -329,6 +331,17 @@ describe("mlt-cli / pocket-host-push CLI", () => {
 
             assert.equal(isSftpAuthError(new Error("All configured authentication methods failed")), true);
             assert.equal(isSftpAuthError(new Error("ECONNREFUSED")), false);
+
+            // Simulate a fresh CLI process in a subdirectory: clear process.env and verify resolveConnection loads from parent .env
+            const { resolveConnection } = require("../packages/cli/src/config.js");
+            const subDir = path.join(tmp, "sub");
+            fs.mkdirSync(subDir, { recursive: true });
+            fs.writeFileSync(path.join(tmp, ".pockethostrc.json"), JSON.stringify({ slug: "app1" }));
+            delete process.env.POCKETHOST_USER;
+            delete process.env.POCKETHOST_PASS;
+            const resolved = resolveConnection({}, subDir);
+            assert.equal(resolved.user, "new@example.com");
+            assert.equal(resolved.password, "p@ss word#1");
         } finally {
             if (prevUser === undefined) delete process.env.POCKETHOST_USER;
             else process.env.POCKETHOST_USER = prevUser;

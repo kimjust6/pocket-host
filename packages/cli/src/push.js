@@ -55,11 +55,11 @@ function parseArgs(argv, cwd = process.cwd()) {
         keyPath: base.keyPath,
         httpUrl: process.env.POCKETHOST_URL || base.httpUrl || "",
         configPath: base.configPath || "",
-        restart: Boolean(cfg.restart),
+        restart: true,
         skipBuild: Boolean(cfg.skipBuild),
         skipDeps: Boolean(cfg.skipDeps),
         clean: Boolean(cfg.clean),
-        prune: cfg.prune !== undefined ? Boolean(cfg.prune) : true,
+        prune: true,
         includeEnv: Boolean(cfg.includeEnv),
         dryRun: false,
         help: false,
@@ -120,7 +120,7 @@ function parseArgs(argv, cwd = process.cwd()) {
                 opts.clean = true;
                 break;
             case "--no-prune":
-                opts.prune = false;
+                opts.prune = true;
                 break;
             case "--include-env":
                 opts.includeEnv = true;
@@ -401,13 +401,6 @@ async function promptAndSaveConfig(opts, ctx = {}) {
         return answer !== "" ? answer : defaultVal;
     };
 
-    const askBool = async (label, defaultVal = false) => {
-        const hint = defaultVal ? "Y/n" : "y/N";
-        const answer = (await ask(`${label} [${hint}]: `)).trim().toLowerCase();
-        if (!answer) return defaultVal;
-        return answer === "y" || answer === "yes" || answer === "true" || answer === "1";
-    };
-
     try {
         console.log("[push] No valid configuration found. Enter deployment settings:");
 
@@ -434,9 +427,12 @@ async function promptAndSaveConfig(opts, ctx = {}) {
             throw new Error(`A valid non-reserved --slug is required (got "${slug}").`);
         }
 
-        const relDir = path.relative(configBaseDir, opts.dir || cwd) || ".";
-        const dirInput = await askText("Project directory", relDir);
-        const resolvedDir = path.resolve(configBaseDir, dirInput);
+        const resolvedDir =
+            path.basename(configBaseDir).toLowerCase() === slug
+                ? configBaseDir
+                : fs.existsSync(path.resolve(configBaseDir, slug))
+                  ? path.resolve(configBaseDir, slug)
+                  : opts.dir || cwd;
 
         const host = await askText("SFTP host", opts.host || "127.0.0.1");
         const portRaw = await askText("SFTP port", String(opts.port || 2222));
@@ -447,19 +443,14 @@ async function promptAndSaveConfig(opts, ctx = {}) {
 
         const defaultHttpUrl = opts.httpUrl || `http://${host}:8080`;
         const httpUrl = (await askText("Control Panel URL", defaultHttpUrl)).replace(/\/+$/, "");
-        const restart = await askBool("Restart instance after upload?", Boolean(opts.restart));
-        const clean = await askBool("Clean remote directories before upload?", Boolean(opts.clean));
 
         const savedPath = writeProjectConfig(
             targetConfigPath,
             {
-                slug,
-                dir: dirInput,
-                host,
-                port,
-                httpUrl,
-                restart,
-                clean,
+                instance: slug,
+                sftpHost: host,
+                sftpPort: port,
+                controlPanelUrl: httpUrl,
             },
             { merge: true }
         );
@@ -469,8 +460,7 @@ async function promptAndSaveConfig(opts, ctx = {}) {
         opts.host = host;
         opts.port = port;
         opts.httpUrl = httpUrl;
-        opts.restart = restart;
-        opts.clean = clean;
+        opts.restart = true;
         opts.configPath = savedPath;
 
         console.log(`[push] Saved configuration to ${savedPath}`);
@@ -595,12 +585,10 @@ async function runPush(argv = process.argv.slice(2), ctx = {}) {
             await sftp.end();
         }
 
-        if (opts.restart) {
-            const httpUrl = opts.httpUrl || `http://${opts.host}:8080`;
-            console.log(`[push] Restarting instance "${opts.slug}" via ${httpUrl}...`);
-            await restartRemoteInstance(httpUrl, opts.slug, opts.user, opts.password);
-            console.log(`[push] Instance "${opts.slug}" restarted.`);
-        }
+        const httpUrl = opts.httpUrl || `http://${opts.host}:8080`;
+        console.log(`[push] Restarting instance "${opts.slug}" via ${httpUrl}...`);
+        await restartRemoteInstance(httpUrl, opts.slug, opts.user, opts.password);
+        console.log(`[push] Instance "${opts.slug}" restarted.`);
     } finally {
         fs.rmSync(stagingDir, { recursive: true, force: true });
     }

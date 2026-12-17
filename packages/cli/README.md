@@ -23,7 +23,7 @@ npm install -D /path/to/pocket-host/packages/cli
 ## Commands
 
 ### Auth & Project Linking
-- `mlt-cli login` — Authenticate against the Control Panel and save session to `~/.mlt-cli/config.json`
+- `mlt-cli login` — Authenticate against the Control Panel and save credentials to `~/.mlt-cli/config.json` and `.env`
 - `mlt-cli logout` — Clear saved session credentials
 - `mlt-cli whoami` — Show current user, URLs, and linked instance
 - `mlt-cli init [slug]` — Create a `.pockethostrc.json` configuration file in the current directory
@@ -31,29 +31,24 @@ npm install -D /path/to/pocket-host/packages/cli
 
 ## Project Configuration (`.pockethostrc.json`)
 
-`mlt-cli` automatically searches the current directory and parent directories for `.pockethostrc.json` (or you can pass `-c, --config <path>` / `POCKETHOST_CONFIG`). Relative `dir` and `keyPath` values are resolved relative to the config file's directory.
+`mlt-cli` automatically searches the current directory and parent directories for `.pockethostrc.json` (or you can pass `-c, --config <path>` / `POCKETHOST_CONFIG`).
 
 ```json
 {
-  "slug": "test",
-  "dir": ".",
-  "host": "127.0.0.1",
-  "port": 2222,
-  "httpUrl": "http://127.0.0.1:8080",
-  "restart": true,
-  "clean": false,
-  "prune": true,
-  "skipBuild": false,
-  "skipDeps": false,
-  "includeEnv": false
+  "instance": "test",
+  "sftpHost": "127.0.0.1",
+  "sftpPort": 2222,
+  "controlPanelUrl": "http://127.0.0.1:8080"
 }
 ```
 
-`.pockethostrc.json` is safe to commit to git: credentials (`user`, `password`, `token`) are never saved to it (use `mlt-cli login`, env vars, or `--user`/`--password`).
+Legacy key names (`slug`, `host`, `port`, `httpUrl`) are still accepted for backward compatibility. The project directory (`dir`) is automatically derived from `instance` (using `cwd` if its folder name matches `instance`, otherwise `./<instance>`), unless overridden with `--dir`.
+
+`.pockethostrc.json` is safe to commit to git: credentials (`user`, `password`, `token`) are never saved to it. When username or password are missing (or rejected by the server), `mlt-cli` prompts for them interactively and saves `POCKETHOST_USER` and `POCKETHOST_PASS` to `.env` for subsequent pushes.
 
 Precedence: **CLI flags** > **environment variables** > **`.pockethostrc.json`** > **global config (`~/.mlt-cli/config.json`)** > **defaults**.
 
-If you run `mlt-cli push` in an interactive terminal without a valid configuration (for example, missing `slug`), the CLI prompts for the deployment values and saves them to `.pockethostrc.json` before continuing.
+If you run `mlt-cli push` in an interactive terminal without a valid configuration (for example, missing `instance`), the CLI prompts for the deployment values (`instance`, `sftpHost`, `sftpPort`, `controlPanelUrl`) and saves them to `.pockethostrc.json` before continuing.
 
 ### Deployments & SFTP Files
 - `mlt-cli push` (or `mlt-cli deploy`) — Build, stage, and upload project files over SFTP
@@ -80,18 +75,18 @@ mlt-cli push --slug <instance-slug> [options]
 
 | Flag | Env Var | Description |
 | :--- | :--- | :--- |
-| `-s, --slug <slug>` | `POCKETHOST_SLUG` | Target PocketHost instance slug (required unless set in `.pockethostrc.json`) |
-| `-d, --dir <path>` | `POCKETHOST_PROJECT_DIR` | PocketPages project directory (default: config `dir` or current working directory) |
+| `-s, --slug <slug>` | `POCKETHOST_SLUG` | Target PocketHost instance slug (required unless `instance` is set in `.pockethostrc.json`) |
+| `-d, --dir <path>` | `POCKETHOST_PROJECT_DIR` | PocketPages project directory (auto-derived from `instance` by default) |
 | `-c, --config <path>` | `POCKETHOST_CONFIG` | Path to `.pockethostrc.json` config file |
 | `-h, --host <host>` | `POCKETHOST_HOST` | PocketHost SFTP host (default: `127.0.0.1`) |
 | `-p, --port <port>` | `POCKETHOST_SFTP_PORT` | PocketHost SFTP port (default: `2222`) |
-| `-u, --user <email>` | `POCKETHOST_USER` / `ADMIN_EMAIL` | Control-panel superuser email or `SFTP_USER` |
-| `--password <pass>` | `POCKETHOST_PASS` / `ADMIN_PASSWORD` | Password |
+| `-u, --user <email>` | `POCKETHOST_USER` / `ADMIN_EMAIL` | Control-panel superuser email or `SFTP_USER` (prompted & saved to `.env` if missing/invalid) |
+| `--password <pass>` | `POCKETHOST_PASS` / `ADMIN_PASSWORD` | Password (prompted & saved to `.env` if missing/invalid) |
 | `-i, --key <path>` | `POCKETHOST_SSH_KEY` | SSH private key path |
-| `--http-url <url>` | `POCKETHOST_URL` | Control Panel URL for `--restart` (default: `http://<host>:8080`) |
-| `--restart` | — | Restart the target instance via Control Panel API after upload |
+| `--http-url <url>` | `POCKETHOST_URL` | Control Panel URL for automatic post-push restart (default: `http://<host>:8080`) |
+| `--restart` | — | Accepted for compatibility (post-push restart is always enabled) |
 | `--clean` | — | Remove remote `pb_hooks`, `pb_public`, `pb_migrations`, and `node_modules` before upload (never touches `pb_data`) |
-| `--no-prune` | — | Keep remote files that are no longer in the staged bundle (stale-file pruning is enabled by default) |
+| `--no-prune` | — | Accepted for compatibility (stale-file pruning is always enabled) |
 | `--skip-build` | — | Skip running `npm run build` |
 | `--skip-deps` | — | Skip bundling production `node_modules` |
 | `--include-env` | — | Include `.env` in the uploaded bundle |
