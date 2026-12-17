@@ -342,6 +342,60 @@ describe("mlt-cli / pocket-host-push CLI", () => {
             const resolved = resolveConnection({}, subDir);
             assert.equal(resolved.user, "new@example.com");
             assert.equal(resolved.password, "p@ss word#1");
+
+            // saveMissingCredentialsToEnv only writes fields that are missing/blank in .env
+            const { saveMissingCredentialsToEnv } = require("../packages/cli/src/config.js");
+            const partialDir = fs.mkdtempSync(path.join(os.tmpdir(), "ph-env-partial-"));
+            try {
+                fs.writeFileSync(path.join(partialDir, ".env"), "POCKETHOST_USER=existing@example.com\n");
+                saveMissingCredentialsToEnv("cli-user@example.com", "cli-secret", partialDir);
+                const updatedText = fs.readFileSync(path.join(partialDir, ".env"), "utf8");
+                assert.match(updatedText, /^POCKETHOST_USER=existing@example\.com$/m);
+                assert.match(updatedText, /^POCKETHOST_PASS=cli-secret$/m);
+                assert.equal(saveMissingCredentialsToEnv("other", "other-pw", partialDir), null);
+            } finally {
+                fs.rmSync(partialDir, { recursive: true, force: true });
+            }
+
+            // withCredentialRetry prompts up to 3 times when .env password is wrong, updating .env each time
+            const { withCredentialRetry } = require("../packages/cli/src/prompt.js");
+            const retryDir = fs.mkdtempSync(path.join(os.tmpdir(), "ph-env-retry-"));
+            try {
+                fs.writeFileSync(path.join(retryDir, ".env"), "POCKETHOST_USER=bad@example.com\nPOCKETHOST_PASS=wrong0\n");
+                const target = { user: "bad@example.com", password: "wrong0" };
+                let authAttempts = 0;
+                let promptCount = 0;
+                const res = await withCredentialRetry(
+                    target,
+                    async () => {
+                        authAttempts += 1;
+                        if (target.password !== "right3") {
+                            throw new Error("All configured authentication methods failed");
+                        }
+                        return "connected";
+                    },
+                    {
+                        envDir: retryDir,
+                        maxRetries: 3,
+                        isAuthError: isSftpAuthError,
+                        ask: async (_q, opts) => {
+                            if (!opts?.secret) {
+                                promptCount += 1;
+                                return `user${promptCount}@example.com`;
+                            }
+                            return promptCount === 3 ? "right3" : `wrong${promptCount}`;
+                        },
+                    }
+                );
+                assert.equal(res, "connected");
+                assert.equal(authAttempts, 4);
+                assert.equal(promptCount, 3);
+                const finalEnv = fs.readFileSync(path.join(retryDir, ".env"), "utf8");
+                assert.match(finalEnv, /^POCKETHOST_USER=user3@example\.com$/m);
+                assert.match(finalEnv, /^POCKETHOST_PASS=right3$/m);
+            } finally {
+                fs.rmSync(retryDir, { recursive: true, force: true });
+            }
         } finally {
             if (prevUser === undefined) delete process.env.POCKETHOST_USER;
             else process.env.POCKETHOST_USER = prevUser;

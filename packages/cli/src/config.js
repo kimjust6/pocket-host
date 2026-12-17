@@ -323,6 +323,31 @@ function saveCredentialsToEnv(user, password, cwd = process.cwd()) {
     return envPath;
 }
 
+/**
+ * Persist `user` and `password` to `.env` only when `POCKETHOST_USER` / `POCKETHOST_PASS` are not already set there.
+ * @param {string} user
+ * @param {string} password
+ * @param {string} [cwd]
+ * @returns {string|null} path to `.env` if written, otherwise null
+ */
+function saveMissingCredentialsToEnv(user, password, cwd = process.cwd()) {
+    const envPath = resolveEnvFilePath(cwd);
+    let parsed = {};
+    if (fs.existsSync(envPath)) {
+        const raw = fs.readFileSync(envPath, "utf8");
+        if (dotenv) {
+            try {
+                parsed = dotenv.parse(raw);
+            } catch (_) {}
+        }
+    }
+    const needUser = user && !String(parsed.POCKETHOST_USER || "").trim();
+    const needPass = password && !String(parsed.POCKETHOST_PASS || "").trim();
+    if (!needUser && !needPass) return null;
+
+    return saveCredentialsToEnv(needUser ? user : "", needPass ? password : "", cwd);
+}
+
 module.exports = {
     PROJECT_RC_FILE,
     getGlobalConfigDir,
@@ -338,4 +363,5 @@ module.exports = {
     resolveConnection,
     resolveEnvFilePath,
     saveCredentialsToEnv,
+    saveMissingCredentialsToEnv,
 };

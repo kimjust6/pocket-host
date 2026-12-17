@@ -1,5 +1,5 @@
-const { resolveConnection, writeGlobalConfig, readGlobalConfig, saveCredentialsToEnv } = require("./config.js");
-const { isInteractiveTty, promptMissingCredentials, repromptCredentials } = require("./prompt.js");
+const { resolveConnection, writeGlobalConfig, readGlobalConfig } = require("./config.js");
+const { withCredentialRetry } = require("./prompt.js");
 
 async function authenticateControlPanel(httpUrl, user, password) {
     if (!user || !password) {
@@ -25,31 +25,20 @@ async function authenticateControlPanel(httpUrl, user, password) {
  */
 async function apiRequest(conn, method, pathname, body = undefined) {
     let token = conn.token;
-    const interactive = Boolean(conn._ask || isInteractiveTty());
     const envDir = conn.dir || process.cwd();
 
     if (!token) {
-        const wasMissing = !conn.user || !conn.password;
-        if (wasMissing) {
-            await promptMissingCredentials(conn, { ask: conn._ask });
-        }
-
-        let auth;
-        try {
-            auth = await authenticateControlPanel(conn.httpUrl, conn.user, conn.password);
-            if (wasMissing && conn.user && conn.password) {
-                saveCredentialsToEnv(conn.user, conn.password, envDir);
+        const auth = await withCredentialRetry(
+            conn,
+            () => authenticateControlPanel(conn.httpUrl, conn.user, conn.password),
+            {
+                ask: conn._ask,
+                envDir,
+                label: "cli",
+                maxRetries: 3,
+                isAuthError: (err) => /login failed \((400|401)\)/i.test(err?.message || ""),
             }
-        } catch (err) {
-            const isAuthErr = /login failed \((400|401)\)/i.test(err?.message || "");
-            if (!isAuthErr || !interactive) {
-                throw err;
-            }
-            console.warn(`[cli] ${err.message}. Please enter valid credentials.`);
-            await repromptCredentials(conn, { ask: conn._ask });
-            auth = await authenticateControlPanel(conn.httpUrl, conn.user, conn.password);
-            saveCredentialsToEnv(conn.user, conn.password, envDir);
-        }
+        );
 
         token = auth.token;
         const globalCfg = readGlobalConfig();

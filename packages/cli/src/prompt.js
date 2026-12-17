@@ -1,5 +1,6 @@
 const readline = require("node:readline/promises");
 const { Writable } = require("node:stream");
+const { saveCredentialsToEnv, saveMissingCredentialsToEnv } = require("./config.js");
 
 function isInteractiveTty() {
     return Boolean(process.stdin.isTTY && process.stdout.isTTY);
@@ -102,6 +103,51 @@ function isSftpAuthError(err) {
     );
 }
 
+/**
+ * Run `fn` with interactive credential prompting and up to `maxRetries` (default 3)
+ * re-prompts on authentication failure, updating `.env` on each prompted entry.
+ * @param {{ user?: string, password?: string, keyPath?: string }} target
+ * @param {() => Promise<any>} fn
+ * @param {{ ask?: Function, maxRetries?: number, isAuthError?: (err: any) => boolean, envDir?: string, label?: string, requirePassword?: boolean, promptIfMissing?: boolean }} [opts]
+ */
+async function withCredentialRetry(target, fn, opts = {}) {
+    const maxRetries = Number.isInteger(opts.maxRetries) ? opts.maxRetries : 3;
+    const isAuthError = opts.isAuthError || (() => false);
+    const interactive = Boolean(opts.ask || isInteractiveTty());
+    const envDir = opts.envDir || process.cwd();
+    const label = opts.label || "cli";
+    const promptIfMissing = opts.promptIfMissing !== false;
+
+    const wasMissing = !target.user || (!target.password && !target.keyPath);
+    if (promptIfMissing && wasMissing && interactive) {
+        await promptMissingCredentials(target, { ask: opts.ask, requirePassword: opts.requirePassword });
+        if (target.user || target.password) {
+            saveCredentialsToEnv(target.user, target.password, envDir);
+        }
+    }
+
+    let attempt = 0;
+    while (true) {
+        try {
+            const result = await fn();
+            if (!wasMissing && (target.user || target.password)) {
+                saveMissingCredentialsToEnv(target.user, target.password, envDir);
+            }
+            return result;
+        } catch (err) {
+            if (!isAuthError(err) || !interactive || attempt >= maxRetries) {
+                throw err;
+            }
+            attempt += 1;
+            console.warn(
+                `[${label}] Authentication failed (${err.message}). Please enter valid credentials (${attempt}/${maxRetries}).`
+            );
+            await repromptCredentials(target, { ask: opts.ask });
+            saveCredentialsToEnv(target.user, target.password, envDir);
+        }
+    }
+}
+
 module.exports = {
     isInteractiveTty,
     promptLine,
@@ -109,4 +155,5 @@ module.exports = {
     promptMissingCredentials,
     repromptCredentials,
     isSftpAuthError,
+    withCredentialRetry,
 };

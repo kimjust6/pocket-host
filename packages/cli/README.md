@@ -38,7 +38,8 @@ npm install -D /path/to/pocket-host/packages/cli
   "instance": "test",
   "sftpHost": "127.0.0.1",
   "sftpPort": 2222,
-  "controlPanelUrl": "http://127.0.0.1:8080"
+  "controlPanelUrl": "http://127.0.0.1:8080",
+  "includeEnv": true
 }
 ```
 
@@ -68,15 +69,16 @@ If you run `mlt-cli push` in an interactive terminal without a valid configurati
 ## Push Usage
 
 ```bash
-mlt-cli push --slug <instance-slug> [options]
+mlt-cli push [options]
 ```
+
+By default, `mlt-cli push` derives the local project directory from `instance`, prunes stale remote files (while preserving `pb_data/` and `backups/`), and restarts the instance after upload.
 
 ### Options
 
 | Flag | Env Var | Description |
 | :--- | :--- | :--- |
 | `-s, --slug <slug>` | `POCKETHOST_SLUG` | Target PocketHost instance slug (required unless `instance` is set in `.pockethostrc.json`) |
-| `-d, --dir <path>` | `POCKETHOST_PROJECT_DIR` | PocketPages project directory (auto-derived from `instance` by default) |
 | `-c, --config <path>` | `POCKETHOST_CONFIG` | Path to `.pockethostrc.json` config file |
 | `-h, --host <host>` | `POCKETHOST_HOST` | PocketHost SFTP host (default: `127.0.0.1`) |
 | `-p, --port <port>` | `POCKETHOST_SFTP_PORT` | PocketHost SFTP port (default: `2222`) |
@@ -84,9 +86,7 @@ mlt-cli push --slug <instance-slug> [options]
 | `--password <pass>` | `POCKETHOST_PASS` / `ADMIN_PASSWORD` | Password (prompted & saved to `.env` if missing/invalid) |
 | `-i, --key <path>` | `POCKETHOST_SSH_KEY` | SSH private key path |
 | `--http-url <url>` | `POCKETHOST_URL` | Control Panel URL for automatic post-push restart (default: `http://<host>:8080`) |
-| `--restart` | — | Accepted for compatibility (post-push restart is always enabled) |
 | `--clean` | — | Remove remote `pb_hooks`, `pb_public`, `pb_migrations`, and `node_modules` before upload (never touches `pb_data`) |
-| `--no-prune` | — | Accepted for compatibility (stale-file pruning is always enabled) |
 | `--skip-build` | — | Skip running `npm run build` |
 | `--skip-deps` | — | Skip bundling production `node_modules` |
 | `--include-env` | — | Include `.env` in the uploaded bundle |
