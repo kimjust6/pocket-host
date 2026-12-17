@@ -14,7 +14,7 @@
     "push": "node scripts/push.js",
     "publish": "node scripts/publish-cli.js",
     "typegen": "node scripts/typegen.mjs",
-    "check": "node -c pb_hooks/main.pb.js && node -c pb_hooks/pages/+middleware.js && for f in pb_hooks/pages/utils/*.js supervisor/*.js scripts/*.js packages/cli/bin/*.js packages/cli/src/*.js; do node -c \"$f\" || exit 1; done",
+    "check": "node -c pb_hooks/main.pb.js && node -c pb_hooks/pages/+middleware.js && for f in pb_hooks/pages/utils/*.js supervisor/*.js scripts/*.js packages/cli/bin/*.js packages/cli/src/*.js packages/cli/src/commands/*.js; do node -c \"$f\" || exit 1; done",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test tests/*.test.js && vitest run"

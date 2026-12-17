@@ -1,8 +1,10 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const readline = require("node:readline/promises");
 const { execFileSync } = require("node:child_process");
 const SftpClient = require("ssh2-sftp-client");
+const { PROJECT_RC_FILE, resolveConnection, writeProjectConfig } = require("./config.js");
 
 try {
     require("dotenv").config();
@@ -28,23 +30,36 @@ const RESERVED_SLUGS = new Set([
 /**
  * Parse CLI arguments for the `push` command.
  * @param {string[]} argv
+ * @param {string} [cwd]
  */
-function parseArgs(argv) {
-    const args = argv[0] === "push" ? argv.slice(1) : argv;
+function parseArgs(argv, cwd = process.cwd()) {
+    const args = argv[0] === "push" || argv[0] === "deploy" ? argv.slice(1) : argv;
+    let configPath = "";
+    for (let i = 0; i < args.length; i++) {
+        if ((args[i] === "--config" || args[i] === "-c") && i + 1 < args.length) {
+            configPath = args[i + 1].trim();
+            i += 1;
+        }
+    }
+
+    const base = resolveConnection({ configPath }, cwd);
+    const cfg = base.projectConfig || {};
     const opts = {
-        dir: process.env.POCKETHOST_PROJECT_DIR || process.cwd(),
-        slug: process.env.POCKETHOST_SLUG || "",
-        host: process.env.POCKETHOST_HOST || "127.0.0.1",
-        port: Number(process.env.POCKETHOST_SFTP_PORT || 2222),
-        user: process.env.POCKETHOST_USER || process.env.ADMIN_EMAIL || "",
-        password: process.env.POCKETHOST_PASS || process.env.ADMIN_PASSWORD || "",
-        keyPath: process.env.POCKETHOST_SSH_KEY || "",
-        httpUrl: process.env.POCKETHOST_URL || "",
-        restart: false,
-        skipBuild: false,
-        skipDeps: false,
-        clean: false,
-        includeEnv: false,
+        dir: base.dir,
+        slug: base.slug,
+        host: base.host,
+        port: base.port,
+        user: base.user,
+        password: base.password,
+        keyPath: base.keyPath,
+        httpUrl: process.env.POCKETHOST_URL || base.httpUrl || "",
+        configPath: base.configPath || "",
+        restart: Boolean(cfg.restart),
+        skipBuild: Boolean(cfg.skipBuild),
+        skipDeps: Boolean(cfg.skipDeps),
+        clean: Boolean(cfg.clean),
+        prune: cfg.prune !== undefined ? Boolean(cfg.prune) : true,
+        includeEnv: Boolean(cfg.includeEnv),
         dryRun: false,
         help: false,
     };
@@ -57,9 +72,13 @@ function parseArgs(argv) {
         };
 
         switch (arg) {
+            case "--config":
+            case "-c":
+                opts.configPath = path.resolve(cwd, next().trim());
+                break;
             case "--dir":
             case "-d":
-                opts.dir = path.resolve(next());
+                opts.dir = path.resolve(cwd, next());
                 break;
             case "--slug":
             case "-s":
@@ -99,6 +118,9 @@ function parseArgs(argv) {
             case "--clean":
                 opts.clean = true;
                 break;
+            case "--no-prune":
+                opts.prune = false;
+                break;
             case "--include-env":
                 opts.includeEnv = true;
                 break;
@@ -122,8 +144,9 @@ Build a PocketPages project for production, stage runtime files & production
 node_modules, and push via SFTP to a PocketHost instance (/<slug>).
 
 Options:
-  -s, --slug <slug>        Target PocketHost instance slug (required)
-  -d, --dir <path>         PocketPages project directory (default: cwd)
+  -s, --slug <slug>        Target PocketHost instance slug (required unless in .pockethostrc.json)
+  -d, --dir <path>         PocketPages project directory (default: config dir or cwd)
+  -c, --config <path>      Path to .pockethostrc.json config file (env: POCKETHOST_CONFIG)
   -h, --host <host>        PocketHost SFTP host (default: 127.0.0.1)
   -p, --port <port>        PocketHost SFTP port (default: 2222)
   -u, --user <email>       Superuser email or SFTP_USER (env: POCKETHOST_USER)
@@ -132,6 +155,7 @@ Options:
       --http-url <url>     Control Panel URL for --restart (default: http://<host>:8080)
       --restart            Restart the target instance after upload
       --clean              Remove remote pb_hooks/pb_public/pb_migrations/node_modules before upload
+      --no-prune           Keep remote files that are no longer in the staged bundle (pruning is on by default)
       --skip-build         Skip running "npm run build"
       --skip-deps          Skip bundling production node_modules
       --include-env        Include .env file in the uploaded bundle
@@ -266,6 +290,60 @@ function stagePocketPagesBundle(projectDir, opts = {}) {
     }
 }
 
+const PROTECTED_REMOTE_DIRS = new Set(["pb_data", "backups"]);
+
+/**
+ * Recursively remove remote files/directories that do not exist in `localDir`.
+ * Never touches top-level `pb_data/` or `backups/`.
+ * @param {import("ssh2-sftp-client")} sftp
+ * @param {string} remoteDir
+ * @param {string} localDir
+ * @param {{ isRoot?: boolean }} [opts]
+ * @returns {Promise<number>} number of pruned entries
+ */
+async function pruneRemoteStale(sftp, remoteDir, localDir, opts = {}) {
+    const isRoot = opts.isRoot !== false;
+    const entries = await sftp.list(remoteDir);
+    let pruned = 0;
+
+    for (const entry of entries) {
+        if (isRoot && PROTECTED_REMOTE_DIRS.has(entry.name)) {
+            continue;
+        }
+        const remotePath = `${remoteDir}/${entry.name}`;
+        const localPath = path.join(localDir, entry.name);
+        const existsLocally = fs.existsSync(localPath);
+
+        if (!existsLocally) {
+            if (entry.type === "d") {
+                await sftp.rmdir(remotePath, true);
+            } else {
+                await sftp.delete(remotePath);
+            }
+            pruned += 1;
+            continue;
+        }
+
+        const localIsDir = fs.statSync(localPath).isDirectory();
+        const remoteIsDir = entry.type === "d";
+        if (remoteIsDir !== localIsDir) {
+            if (remoteIsDir) {
+                await sftp.rmdir(remotePath, true);
+            } else {
+                await sftp.delete(remotePath);
+            }
+            pruned += 1;
+            continue;
+        }
+
+        if (remoteIsDir && localIsDir) {
+            pruned += await pruneRemoteStale(sftp, remotePath, localPath, { isRoot: false });
+        }
+    }
+
+    return pruned;
+}
+
 async function restartRemoteInstance(httpUrl, slug, user, password) {
     const authRes = await fetch(`${httpUrl}/api/collections/_superusers/auth-with-password`, {
         method: "POST",
@@ -292,19 +370,140 @@ async function restartRemoteInstance(httpUrl, slug, user, password) {
     return restartData;
 }
 
+function isValidSlug(slug) {
+    return Boolean(slug && SLUG_REGEX.test(slug) && !RESERVED_SLUGS.has(slug));
+}
+
+/**
+ * Prompt interactively for missing/invalid push configuration and persist it to `.pockethostrc.json`.
+ * @param {ReturnType<typeof parseArgs>} opts
+ * @param {{ ask?: (q: string) => Promise<string>, cwd?: string }} [ctx]
+ */
+async function promptAndSaveConfig(opts, ctx = {}) {
+    const cwd = path.resolve(ctx.cwd || process.cwd());
+    const targetConfigPath = opts.configPath || path.join(cwd, PROJECT_RC_FILE);
+    const configBaseDir = path.dirname(targetConfigPath);
+
+    let rl = null;
+    const ask =
+        ctx.ask ||
+        (async (q) => {
+            if (!rl) {
+                rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+            }
+            return rl.question(q);
+        });
+
+    const askText = async (label, defaultVal = "") => {
+        const suffix = defaultVal !== "" ? ` (${defaultVal})` : "";
+        const answer = (await ask(`${label}${suffix}: `)).trim();
+        return answer !== "" ? answer : defaultVal;
+    };
+
+    const askBool = async (label, defaultVal = false) => {
+        const hint = defaultVal ? "Y/n" : "y/N";
+        const answer = (await ask(`${label} [${hint}]: `)).trim().toLowerCase();
+        if (!answer) return defaultVal;
+        return answer === "y" || answer === "yes" || answer === "true" || answer === "1";
+    };
+
+    try {
+        console.log("[push] No valid configuration found. Enter deployment settings:");
+
+        const defaultSlug = isValidSlug(opts.slug)
+            ? opts.slug
+            : path
+                  .basename(opts.dir || cwd)
+                  .toLowerCase()
+                  .replace(/[^a-z0-9-]+/g, "-")
+                  .replace(/^-+|-+$/g, "");
+
+        let slug = "";
+        for (let attempt = 0; attempt < 3; attempt++) {
+            const candidate = (await askText("Instance slug", defaultSlug)).trim().toLowerCase();
+            if (isValidSlug(candidate)) {
+                slug = candidate;
+                break;
+            }
+            console.log(
+                `[push] Invalid or reserved slug "${candidate}". Must match ${SLUG_REGEX} and not be reserved.`
+            );
+        }
+        if (!isValidSlug(slug)) {
+            throw new Error(`A valid non-reserved --slug is required (got "${slug}").`);
+        }
+
+        const relDir = path.relative(configBaseDir, opts.dir || cwd) || ".";
+        const dirInput = await askText("Project directory", relDir);
+        const resolvedDir = path.resolve(configBaseDir, dirInput);
+
+        const host = await askText("SFTP host", opts.host || "127.0.0.1");
+        const portRaw = await askText("SFTP port", String(opts.port || 2222));
+        const port = Number(portRaw);
+        if (!Number.isInteger(port) || port <= 0) {
+            throw new Error(`Invalid SFTP port: ${portRaw}`);
+        }
+
+        const defaultHttpUrl = opts.httpUrl || `http://${host}:8080`;
+        const httpUrl = (await askText("Control Panel URL", defaultHttpUrl)).replace(/\/+$/, "");
+        const user = await askText("User / email", opts.user || "");
+        const restart = await askBool("Restart instance after upload?", Boolean(opts.restart));
+        const clean = await askBool("Clean remote directories before upload?", Boolean(opts.clean));
+
+        const savedPath = writeProjectConfig(
+            targetConfigPath,
+            {
+                slug,
+                dir: dirInput,
+                host,
+                port,
+                httpUrl,
+                ...(user ? { user } : {}),
+                restart,
+                clean,
+            },
+            { merge: true }
+        );
+
+        opts.slug = slug;
+        opts.dir = resolvedDir;
+        opts.host = host;
+        opts.port = port;
+        opts.httpUrl = httpUrl;
+        opts.user = user;
+        opts.restart = restart;
+        opts.clean = clean;
+        opts.configPath = savedPath;
+
+        console.log(`[push] Saved configuration to ${savedPath}`);
+        return opts;
+    } finally {
+        if (rl) rl.close();
+    }
+}
+
 /**
  * Execute the push workflow with CLI arguments.
  * @param {string[]} argv
- * @param {{ binName?: string }} [ctx]
+ * @param {{ binName?: string, ask?: (q: string) => Promise<string>, cwd?: string }} [ctx]
  */
 async function runPush(argv = process.argv.slice(2), ctx = {}) {
-    const opts = parseArgs(argv);
+    const cwd = ctx.cwd || process.cwd();
+    const opts = parseArgs(argv, cwd);
     if (opts.help) {
         printHelp(ctx.binName);
         return;
     }
 
-    if (!opts.slug || !SLUG_REGEX.test(opts.slug) || RESERVED_SLUGS.has(opts.slug)) {
+    const interactive = Boolean(ctx.ask || (process.stdin.isTTY && process.stdout.isTTY));
+    const missingOrInvalidConfig =
+        !isValidSlug(opts.slug) || !fs.existsSync(opts.dir) || (!opts.dryRun && !opts.user);
+
+    if (missingOrInvalidConfig && interactive) {
+        await promptAndSaveConfig(opts, { ask: ctx.ask, cwd });
+    }
+
+    if (!isValidSlug(opts.slug)) {
         throw new Error(`A valid non-reserved --slug is required (got "${opts.slug}").`);
     }
 
@@ -358,6 +557,11 @@ async function runPush(argv = process.argv.slice(2), ctx = {}) {
                         await sftp.rmdir(target, true);
                     }
                 }
+            } else if (opts.prune) {
+                const pruned = await pruneRemoteStale(sftp, remoteRoot, stagingDir, { isRoot: true });
+                if (pruned > 0) {
+                    console.log(`[push] Pruned ${pruned} stale remote item(s).`);
+                }
             }
 
             for (const entry of fs.readdirSync(stagingDir, { withFileTypes: true })) {
@@ -393,5 +597,7 @@ module.exports = {
     parseArgs,
     printHelp,
     stagePocketPagesBundle,
+    pruneRemoteStale,
+    promptAndSaveConfig,
     runPush,
 };

@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { parseArgs, stagePocketPagesBundle } = require("../scripts/push.js");
+const { pruneRemoteStale, runPush } = require("../packages/cli/src/push.js");
 const cliPkg = require("../packages/cli/package.json");
 
 describe("mlt-cli / pocket-host-push CLI", () => {
@@ -15,7 +16,17 @@ describe("mlt-cli / pocket-host-push CLI", () => {
         const out = execFileSync(process.execPath, [path.resolve("packages/cli/bin/mlt-cli.js"), "--help"], {
             encoding: "utf8",
         });
-        assert.match(out, /Usage: mlt-cli push --slug <instance-slug>/);
+        assert.match(out, /PocketHost CLI \(@mletemps\/pocket-cli\)/);
+        assert.match(out, /login/);
+        assert.match(out, /push \| deploy/);
+        assert.match(out, /secrets <list\|set\|rm>/);
+
+        const pushHelp = execFileSync(
+            process.execPath,
+            [path.resolve("packages/cli/bin/mlt-cli.js"), "push", "--help"],
+            { encoding: "utf8" }
+        );
+        assert.match(pushHelp, /Usage: mlt-cli push --slug <instance-slug>/);
     });
 
     it("parses CLI flags cleanly with or without push subcommand", () => {
@@ -37,8 +48,10 @@ describe("mlt-cli / pocket-host-push CLI", () => {
         assert.equal(opts.host, "10.0.0.5");
         assert.equal(opts.port, 2223);
         assert.equal(opts.clean, true);
+        assert.equal(opts.prune, true);
         assert.equal(opts.restart, true);
         assert.equal(opts.dryRun, true);
+        assert.equal(parseArgs(["--no-prune"]).prune, false);
     });
 
     it("stages pb_hooks, pb_public, and pb_migrations without SQLite db files", () => {
@@ -62,6 +75,198 @@ describe("mlt-cli / pocket-host-push CLI", () => {
         } finally {
             fs.rmSync(stagingDir, { recursive: true, force: true });
             fs.rmSync(proj, { recursive: true, force: true });
+        }
+    });
+
+    it("prunes stale remote files and directories while preserving pb_data and backups", async () => {
+        const localDir = fs.mkdtempSync(path.join(os.tmpdir(), "ph-prune-"));
+        fs.mkdirSync(path.join(localDir, "pb_hooks"), { recursive: true });
+        fs.writeFileSync(path.join(localDir, "pb_hooks", "keep.js"), "// keep");
+        fs.writeFileSync(path.join(localDir, "package.json"), "{}");
+
+        const deletedFiles = [];
+        const removedDirs = [];
+        const mockTree = {
+            "/my-app": [
+                { name: "pb_data", type: "d" },
+                { name: "backups", type: "d" },
+                { name: "pb_hooks", type: "d" },
+                { name: "pb_public", type: "d" },
+                { name: "package.json", type: "-" },
+                { name: "old-root.txt", type: "-" },
+            ],
+            "/my-app/pb_hooks": [
+                { name: "keep.js", type: "-" },
+                { name: "stale.js", type: "-" },
+            ],
+        };
+
+        const mockSftp = {
+            async list(dir) {
+                return mockTree[dir] || [];
+            },
+            async delete(p) {
+                deletedFiles.push(p);
+            },
+            async rmdir(p) {
+                removedDirs.push(p);
+            },
+        };
+
+        try {
+            const pruned = await pruneRemoteStale(mockSftp, "/my-app", localDir);
+            assert.equal(pruned, 3);
+            assert.deepEqual(deletedFiles.sort(), ["/my-app/old-root.txt", "/my-app/pb_hooks/stale.js"]);
+            assert.deepEqual(removedDirs, ["/my-app/pb_public"]);
+        } finally {
+            fs.rmSync(localDir, { recursive: true, force: true });
+        }
+    });
+
+    it("loads .pockethostrc.json from parent directories and lets CLI flags override it", () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), "ph-rc-"));
+        const sub = path.join(root, "nested", "sub");
+        const appDir = path.join(root, "apps", "wedding");
+        fs.mkdirSync(sub, { recursive: true });
+        fs.mkdirSync(appDir, { recursive: true });
+
+        const rcPath = path.join(root, ".pockethostrc.json");
+        fs.writeFileSync(
+            rcPath,
+            JSON.stringify({
+                slug: "Wedding-Site",
+                dir: "./apps/wedding",
+                host: "10.10.0.2",
+                port: 2229,
+                httpUrl: "https://host.example.com/",
+                user: "deploy@example.com",
+                restart: true,
+                clean: true,
+                prune: false,
+                skipBuild: true,
+                skipDeps: true,
+                includeEnv: true,
+            })
+        );
+
+        try {
+            const fromSub = parseArgs(["push"], sub);
+            assert.equal(fromSub.slug, "wedding-site");
+            assert.equal(fromSub.dir, appDir);
+            assert.equal(fromSub.host, "10.10.0.2");
+            assert.equal(fromSub.port, 2229);
+            assert.equal(fromSub.httpUrl, "https://host.example.com");
+            assert.equal(fromSub.user, "deploy@example.com");
+            assert.equal(fromSub.restart, true);
+            assert.equal(fromSub.clean, true);
+            assert.equal(fromSub.prune, false);
+            assert.equal(fromSub.skipBuild, true);
+            assert.equal(fromSub.skipDeps, true);
+            assert.equal(fromSub.includeEnv, true);
+            assert.equal(fromSub.configPath, rcPath);
+
+            const overridden = parseArgs(
+                ["push", "--slug", "override", "--dir", sub, "--host", "192.168.1.10"],
+                sub
+            );
+            assert.equal(overridden.slug, "override");
+            assert.equal(overridden.dir, sub);
+            assert.equal(overridden.host, "192.168.1.10");
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it("supports --config <path> and mlt-cli init", () => {
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ph-init-"));
+        const customCfg = path.join(tmp, "deploy.json");
+        try {
+            execFileSync(
+                process.execPath,
+                [
+                    path.resolve("packages/cli/bin/mlt-cli.js"),
+                    "init",
+                    "test",
+                    "--dir",
+                    "./wedding",
+                    "--restart",
+                    "--out",
+                    customCfg,
+                ],
+                { cwd: tmp, encoding: "utf8" }
+            );
+            const written = JSON.parse(fs.readFileSync(customCfg, "utf8"));
+            assert.equal(written.slug, "test");
+            assert.equal(written.dir, "./wedding");
+            assert.equal(written.restart, true);
+
+            const parsed = parseArgs(["push", "--config", customCfg], tmp);
+            assert.equal(parsed.slug, "test");
+            assert.equal(parsed.dir, path.join(tmp, "wedding"));
+            assert.equal(parsed.restart, true);
+
+            assert.throws(() => {
+                execFileSync(
+                    process.execPath,
+                    [path.resolve("packages/cli/bin/mlt-cli.js"), "init", "test", "--out", customCfg],
+                    { cwd: tmp, stdio: "pipe" }
+                );
+            });
+        } finally {
+            fs.rmSync(tmp, { recursive: true, force: true });
+        }
+    });
+
+    it("prompts and writes .pockethostrc.json on push when configuration is missing", async () => {
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ph-prompt-"));
+        const appDir = path.join(tmp, "wedding");
+        fs.mkdirSync(path.join(appDir, "pb_hooks"), { recursive: true });
+        fs.writeFileSync(path.join(appDir, "pb_hooks", "main.pb.js"), "// hook");
+        fs.writeFileSync(path.join(appDir, "package.json"), JSON.stringify({ name: "wedding", version: "1.0.0" }));
+
+        const answers = [
+            "test-site",
+            "./wedding",
+            "127.0.0.1",
+            "2222",
+            "http://127.0.0.1:8080",
+            "admin@pockethost.local",
+            "y",
+            "n",
+        ];
+        const prompts = [];
+        const ask = async (q) => {
+            prompts.push(q);
+            return answers.shift() ?? "";
+        };
+
+        try {
+            await runPush(["--dry-run", "--skip-build", "--skip-deps"], { cwd: tmp, ask });
+
+            const rcPath = path.join(tmp, ".pockethostrc.json");
+            assert.equal(fs.existsSync(rcPath), true);
+            const saved = JSON.parse(fs.readFileSync(rcPath, "utf8"));
+            assert.equal(saved.slug, "test-site");
+            assert.equal(saved.dir, "./wedding");
+            assert.equal(saved.host, "127.0.0.1");
+            assert.equal(saved.port, 2222);
+            assert.equal(saved.httpUrl, "http://127.0.0.1:8080");
+            assert.equal(saved.user, "admin@pockethost.local");
+            assert.equal(saved.restart, true);
+            assert.equal(saved.clean, false);
+            assert.equal(prompts.length, 8);
+
+            const emptyTmp = fs.mkdtempSync(path.join(os.tmpdir(), "ph-empty-"));
+            try {
+                await assert.rejects(
+                    () => runPush(["--dry-run"], { cwd: emptyTmp }),
+                    /valid non-reserved --slug is required/i
+                );
+            } finally {
+                fs.rmSync(emptyTmp, { recursive: true, force: true });
+            }
+        } finally {
+            fs.rmSync(tmp, { recursive: true, force: true });
         }
     });
 });
