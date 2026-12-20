@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { parseArgs, stagePocketPagesBundle } = require("../scripts/push.js");
-const { pruneRemoteStale, runPush } = require("../packages/cli/src/push.js");
+const { pruneRemoteStale, runPush, countDirectories, createProgressReporter } = require("../packages/cli/src/push.js");
 const cliPkg = require("../packages/cli/package.json");
 
 describe("mlt-cli / pocket-host-push CLI", () => {
@@ -266,6 +266,70 @@ describe("mlt-cli / pocket-host-push CLI", () => {
             }
         } finally {
             fs.rmSync(tmp, { recursive: true, force: true });
+        }
+    });
+
+    it("reports directory checks and pruned paths via callbacks and TTY progress bar", async () => {
+        const localDir = fs.mkdtempSync(path.join(os.tmpdir(), "ph-prog-"));
+        fs.mkdirSync(path.join(localDir, "pb_hooks", "pages"), { recursive: true });
+        fs.writeFileSync(path.join(localDir, "pb_hooks", "pages", "index.ejs"), "<p>hi</p>");
+
+        assert.equal(countDirectories(localDir), 3);
+
+        const mockTree = {
+            "/test": [
+                { name: "pb_hooks", type: "d" },
+                { name: "stale.txt", type: "-" },
+            ],
+            "/test/pb_hooks": [
+                { name: "pages", type: "d" },
+                { name: "old-dir", type: "d" },
+            ],
+            "/test/pb_hooks/pages": [{ name: "index.ejs", type: "-" }],
+        };
+        const mockSftp = {
+            async list(dir) {
+                return mockTree[dir] || [];
+            },
+            async delete() {},
+            async rmdir() {},
+        };
+
+        const checkedDirs = [];
+        const prunedItems = [];
+        const chunks = [];
+        const fakeStream = {
+            isTTY: true,
+            columns: 90,
+            write(s) {
+                chunks.push(s);
+            },
+        };
+
+        const progress = createProgressReporter({ total: countDirectories(localDir), stream: fakeStream, width: 10 });
+        try {
+            const pruned = await pruneRemoteStale(mockSftp, "/test", localDir, {
+                onDirCheck(dir) {
+                    checkedDirs.push(dir);
+                    progress.update({ current: checkedDirs.length, pruned: prunedItems.length, label: dir });
+                },
+                onPrune(remotePath, isDir) {
+                    prunedItems.push({ remotePath, isDir });
+                    progress.update({ current: checkedDirs.length, pruned: prunedItems.length, label: remotePath });
+                },
+            });
+            progress.finish();
+
+            assert.equal(pruned, 2);
+            assert.deepEqual(checkedDirs, ["/test", "/test/pb_hooks", "/test/pb_hooks/pages"]);
+            assert.deepEqual(prunedItems, [
+                { remotePath: "/test/pb_hooks/old-dir", isDir: true },
+                { remotePath: "/test/stale.txt", isDir: false },
+            ]);
+            assert.ok(chunks.some((c) => c.includes("[██████████] 100% (3/3 dirs, 2 pruned)")));
+            assert.equal(chunks[chunks.length - 1], "\r\x1b[K");
+        } finally {
+            fs.rmSync(localDir, { recursive: true, force: true });
         }
     });
 });

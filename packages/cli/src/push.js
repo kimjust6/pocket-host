@@ -208,6 +208,71 @@ function countFilesAndBytes(dir) {
     return { files, bytes };
 }
 
+function countDirectories(dir) {
+    let dirs = 1;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isDirectory()) {
+            dirs += countDirectories(path.join(dir, entry.name));
+        }
+    }
+    return dirs;
+}
+
+/**
+ * Create a lightweight single-line TTY progress reporter that clears cleanly
+ * around log lines and degrades to plain line logging when not attached to a TTY.
+ * @param {{ total: number, stream?: NodeJS.WriteStream, width?: number }} opts
+ */
+function createProgressReporter({ total, stream = process.stdout, width = 20 }) {
+    const safeTotal = Math.max(1, total || 1);
+    let active = false;
+    let lastState = { current: 0, pruned: 0, label: "" };
+
+    function render(state) {
+        if (!stream.isTTY) return;
+        const clamped = Math.min(state.current, safeTotal);
+        const ratio = clamped / safeTotal;
+        const filled = Math.round(ratio * width);
+        const bar = `${"█".repeat(filled)}${"░".repeat(width - filled)}`;
+        const pct = Math.round(ratio * 100);
+        const prefix = `[push] [${bar}] ${String(pct).padStart(3, " ")}% (${clamped}/${safeTotal} dirs, ${state.pruned} pruned)`;
+        const cols = stream.columns || 100;
+        const maxLabel = Math.max(0, cols - prefix.length - 2);
+        let suffix = "";
+        if (maxLabel > 4 && state.label) {
+            suffix =
+                state.label.length > maxLabel
+                    ? ` …${state.label.slice(-(maxLabel - 2))}`
+                    : ` ${state.label}`;
+        }
+        stream.write(`\r\x1b[K${prefix}${suffix}`);
+        active = true;
+    }
+
+    return {
+        update(state) {
+            lastState = { ...lastState, ...state };
+            render(lastState);
+        },
+        log(message) {
+            if (active && stream.isTTY) {
+                stream.write("\r\x1b[K");
+                active = false;
+            }
+            console.log(message);
+            if (stream.isTTY) {
+                render(lastState);
+            }
+        },
+        finish() {
+            if (active && stream.isTTY) {
+                stream.write("\r\x1b[K");
+                active = false;
+            }
+        },
+    };
+}
+
 /**
  * Build and stage a PocketPages project into a temporary bundle directory.
  * @param {string} projectDir
@@ -298,12 +363,21 @@ const PROTECTED_REMOTE_DIRS = new Set(["pb_data", "backups"]);
  * @param {import("ssh2-sftp-client")} sftp
  * @param {string} remoteDir
  * @param {string} localDir
- * @param {{ isRoot?: boolean }} [opts]
+ * @param {{ isRoot?: boolean, onDirCheck?: (remoteDir: string, entryCount: number) => void, onPrune?: (remotePath: string, isDir: boolean) => void }} [opts]
  * @returns {Promise<number>} number of pruned entries
  */
 async function pruneRemoteStale(sftp, remoteDir, localDir, opts = {}) {
     const isRoot = opts.isRoot !== false;
+    const onDirCheck = typeof opts.onDirCheck === "function" ? opts.onDirCheck : null;
+    const onPrune =
+        typeof opts.onPrune === "function"
+            ? opts.onPrune
+            : (remotePath, isDir) => console.log(`[push] Pruning ${remotePath}${isDir ? "/" : ""}`);
+
     const entries = await sftp.list(remoteDir);
+    if (onDirCheck) {
+        onDirCheck(remoteDir, entries.length);
+    }
     let pruned = 0;
 
     for (const entry of entries) {
@@ -315,7 +389,9 @@ async function pruneRemoteStale(sftp, remoteDir, localDir, opts = {}) {
         const existsLocally = fs.existsSync(localPath);
 
         if (!existsLocally) {
-            if (entry.type === "d") {
+            const isDir = entry.type === "d";
+            onPrune(remotePath, isDir);
+            if (isDir) {
                 await sftp.rmdir(remotePath, true);
             } else {
                 await sftp.delete(remotePath);
@@ -327,6 +403,7 @@ async function pruneRemoteStale(sftp, remoteDir, localDir, opts = {}) {
         const localIsDir = fs.statSync(localPath).isDirectory();
         const remoteIsDir = entry.type === "d";
         if (remoteIsDir !== localIsDir) {
+            onPrune(remotePath, remoteIsDir);
             if (remoteIsDir) {
                 await sftp.rmdir(remotePath, true);
             } else {
@@ -337,7 +414,11 @@ async function pruneRemoteStale(sftp, remoteDir, localDir, opts = {}) {
         }
 
         if (remoteIsDir && localIsDir) {
-            pruned += await pruneRemoteStale(sftp, remotePath, localPath, { isRoot: false });
+            pruned += await pruneRemoteStale(sftp, remotePath, localPath, {
+                isRoot: false,
+                onDirCheck,
+                onPrune,
+            });
         }
     }
 
@@ -538,6 +619,7 @@ async function runPush(argv = process.argv.slice(2), ctx = {}) {
         await sftp.connect(connectCfg);
         try {
             const remoteRoot = `/${opts.slug}`;
+            console.log(`[push] Connected. Verifying remote instance "${remoteRoot}"...`);
             const exists = await sftp.exists(remoteRoot);
             if (!exists) {
                 throw new Error(
@@ -554,9 +636,28 @@ async function runPush(argv = process.argv.slice(2), ctx = {}) {
                     }
                 }
             } else if (opts.prune) {
-                const pruned = await pruneRemoteStale(sftp, remoteRoot, stagingDir, { isRoot: true });
+                console.log("[push] Checking remote files to prune...");
+                const totalDirs = countDirectories(stagingDir);
+                const progress = createProgressReporter({ total: totalDirs });
+                let checkedDirs = 0;
+                let prunedCount = 0;
+                const pruned = await pruneRemoteStale(sftp, remoteRoot, stagingDir, {
+                    isRoot: true,
+                    onDirCheck(dir) {
+                        checkedDirs += 1;
+                        progress.update({ current: checkedDirs, pruned: prunedCount, label: dir });
+                    },
+                    onPrune(remotePath, isDir) {
+                        prunedCount += 1;
+                        progress.log(`[push] Pruning ${remotePath}${isDir ? "/" : ""}`);
+                        progress.update({ current: checkedDirs, pruned: prunedCount, label: remotePath });
+                    },
+                });
+                progress.finish();
                 if (pruned > 0) {
                     console.log(`[push] Pruned ${pruned} stale remote item(s).`);
+                } else {
+                    console.log("[push] No stale remote files to prune.");
                 }
             }
 
@@ -593,6 +694,8 @@ module.exports = {
     parseArgs,
     printHelp,
     stagePocketPagesBundle,
+    countDirectories,
+    createProgressReporter,
     pruneRemoteStale,
     promptAndSaveConfig,
     runPush,
