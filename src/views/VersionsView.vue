@@ -225,22 +225,12 @@ async function handleUpgradeLatest() {
                             <span v-else class="badge badge-ghost badge-sm">Remote</span>
                         </td>
                         <td>
-                            <div v-if="(instancesByVersion.get(v.version) || []).length > 0" class="flex flex-wrap gap-1">
-                                <router-link
-                                    v-for="inst in instancesByVersion.get(v.version)"
-                                    :key="inst.slug"
-                                    :to="{ path: '/', query: { project: inst.slug } }"
-                                    class="badge badge-sm gap-1.5 font-mono hover:badge-primary transition-colors"
-                                    :class="inst.status === 'running' ? 'badge-info badge-outline' : 'badge-ghost'"
-                                    :title="`${inst.name} (${inst.status}, ${inst.versionMode})`"
-                                >
-                                    <span
-                                        class="w-1.5 h-1.5 rounded-full"
-                                        :class="inst.status === 'running' ? 'bg-success' : 'bg-base-content/40'"
-                                    ></span>
-                                    {{ inst.slug }}
-                                </router-link>
-                            </div>
+                            <span
+                                v-if="(instancesByVersion.get(v.version) || []).length > 0"
+                                class="badge badge-info badge-outline badge-sm font-mono"
+                            >
+                                {{ (instancesByVersion.get(v.version) || []).length }}
+                            </span>
                             <span v-else class="text-xs opacity-40">—</span>
                         </td>
                         <td class="font-mono text-xs">{{ formatBytes(v.sizeBytes) }}</td>

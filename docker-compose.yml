@@ -42,6 +42,9 @@ services:
       NPM_IDENTITY: "${NPM_IDENTITY:-}"
       NPM_SECRET: "${NPM_SECRET:-}"
       NPM_FORWARD_HOST: "${NPM_FORWARD_HOST:-}"
+      # Optional self-update webhook (e.g. Watchtower HTTP API or Portainer stack webhook)
+      SELF_UPDATE_WEBHOOK_URL: "${SELF_UPDATE_WEBHOOK_URL:-}"
+      SELF_UPDATE_WEBHOOK_TOKEN: "${SELF_UPDATE_WEBHOOK_TOKEN:-}"
     volumes:
       # Replace with a host path (e.g. /srv/pocket-host:/data) to browse instance subfolders directly
       - pocket_host_data:/data
