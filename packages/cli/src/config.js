@@ -2,7 +2,27 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
+let dotenv = null;
+try {
+    dotenv = require("dotenv");
+} catch (_) {}
+
 const PROJECT_RC_FILE = ".pockethostrc.json";
+
+function loadEnvForDirs(dirs) {
+    if (!dotenv) return;
+    const seen = new Set();
+    for (const dir of dirs) {
+        if (!dir) continue;
+        const absDir = path.resolve(dir);
+        if (seen.has(absDir)) continue;
+        seen.add(absDir);
+        const envPath = path.join(absDir, ".env");
+        if (fs.existsSync(envPath)) {
+            dotenv.config({ path: envPath, quiet: true });
+        }
+    }
+}
 
 function getGlobalConfigDir() {
     return process.env.MLT_CLI_HOME || path.join(os.homedir(), ".mlt-cli");
@@ -147,6 +167,16 @@ function resolveConnection(overrides = {}, cwd = process.cwd()) {
     const projectCfg = foundProject?.config || {};
     const baseDir = foundProject?.baseDir || absCwd;
 
+    const dir = overrides.dir
+        ? path.resolve(absCwd, overrides.dir)
+        : process.env.POCKETHOST_PROJECT_DIR
+          ? path.resolve(absCwd, process.env.POCKETHOST_PROJECT_DIR)
+          : typeof projectCfg.dir === "string" && projectCfg.dir.trim()
+            ? path.resolve(baseDir, projectCfg.dir.trim())
+            : absCwd;
+
+    loadEnvForDirs([absCwd, baseDir, dir]);
+
     const host =
         overrides.host ||
         process.env.POCKETHOST_HOST ||
@@ -156,6 +186,7 @@ function resolveConnection(overrides = {}, cwd = process.cwd()) {
     const port = Number(
         overrides.port ||
             process.env.POCKETHOST_SFTP_PORT ||
+            process.env.SFTP_PORT ||
             projectCfg.port ||
             globalCfg.port ||
             2222
@@ -171,6 +202,7 @@ function resolveConnection(overrides = {}, cwd = process.cwd()) {
         overrides.user ||
         process.env.POCKETHOST_USER ||
         process.env.ADMIN_EMAIL ||
+        process.env.SFTP_USER ||
         projectCfg.user ||
         globalCfg.user ||
         "";
@@ -178,6 +210,7 @@ function resolveConnection(overrides = {}, cwd = process.cwd()) {
         overrides.password ||
         process.env.POCKETHOST_PASS ||
         process.env.ADMIN_PASSWORD ||
+        process.env.SFTP_PASS ||
         projectCfg.password ||
         "";
     const projectKeyPath =
@@ -204,14 +237,6 @@ function resolveConnection(overrides = {}, cwd = process.cwd()) {
     )
         .trim()
         .toLowerCase();
-
-    const dir = overrides.dir
-        ? path.resolve(absCwd, overrides.dir)
-        : process.env.POCKETHOST_PROJECT_DIR
-          ? path.resolve(absCwd, process.env.POCKETHOST_PROJECT_DIR)
-          : typeof projectCfg.dir === "string" && projectCfg.dir.trim()
-            ? path.resolve(baseDir, projectCfg.dir.trim())
-            : absCwd;
 
     return {
         httpUrl,

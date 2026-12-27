@@ -417,4 +417,44 @@ describe("mlt-cli / pocket-host-push CLI", () => {
             fs.rmSync(stagingDir, { recursive: true, force: true });
         }
     });
+
+    it("loads .env from the project or config directory when run from another directory", () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), "ph-env-"));
+        const sub = path.join(root, "nested");
+        fs.mkdirSync(sub, { recursive: true });
+        fs.writeFileSync(path.join(root, ".pockethostrc.json"), JSON.stringify({ slug: "demo" }));
+        fs.writeFileSync(
+            path.join(root, ".env"),
+            "POCKETHOST_HOST=10.0.0.99\nSFTP_PORT=2225\nSFTP_USER=envuser\nSFTP_PASS=envpass\n"
+        );
+
+        const keys = [
+            "POCKETHOST_HOST",
+            "POCKETHOST_SFTP_PORT",
+            "SFTP_PORT",
+            "POCKETHOST_USER",
+            "ADMIN_EMAIL",
+            "SFTP_USER",
+            "POCKETHOST_PASS",
+            "ADMIN_PASSWORD",
+            "SFTP_PASS",
+        ];
+        const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+        for (const k of keys) delete process.env[k];
+
+        try {
+            const parsed = parseArgs(["push"], sub);
+            assert.equal(parsed.slug, "demo");
+            assert.equal(parsed.host, "10.0.0.99");
+            assert.equal(parsed.port, 2225);
+            assert.equal(parsed.user, "envuser");
+            assert.equal(parsed.password, "envpass");
+        } finally {
+            for (const k of keys) {
+                if (prev[k] === undefined) delete process.env[k];
+                else process.env[k] = prev[k];
+            }
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
 });
