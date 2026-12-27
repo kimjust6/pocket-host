@@ -171,4 +171,23 @@ describe("supervisor path safety & checksums", () => {
         assert.equal(res.versions[1].isLatest, false);
         assert.equal(await vm.resolveLatestVersion(false), "0.36.10");
     });
+
+    it("checks Docker Hub for the latest PocketHost semver tag", async () => {
+        const mockFetch = async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+                results: [{ name: "latest" }, { name: "1.0.15" }, { name: "99.0.0" }, { name: "1.0.16" }],
+            }),
+        });
+
+        const vm = createVersionManager(
+            { versionsDir: path.join(os.tmpdir(), `pockethost-docker-test-${Date.now()}`), dockerImage: "mletemps/pocket-host:latest" },
+            { fetch: mockFetch }
+        );
+        const status = await vm.checkDockerImageUpdate(true);
+        assert.equal(status.image, "mletemps/pocket-host");
+        assert.equal(status.latestVersion, "99.0.0");
+        assert.equal(status.updateAvailable, true);
+    });
 });

@@ -3,9 +3,11 @@ import { computed, onMounted, ref } from 'vue';
 import { hostApi } from '../services/hostApi';
 import { useConfigStore } from '../stores/config';
 import { useHostStore } from '../stores/host';
+import { useToastStore } from '../stores/toast';
 
 const configStore = useConfigStore();
 const hostStore = useHostStore();
+const toast = useToastStore();
 
 const npmConfig = ref({
     url: '',
@@ -20,8 +22,6 @@ const testingConnection = ref(false);
 const loadingProxies = ref(false);
 const proxyHosts = ref([]);
 const certificates = ref([]);
-const statusMessage = ref('');
-const errorMessage = ref('');
 
 const modalOpen = ref(false);
 const editingId = ref(null);
@@ -70,19 +70,18 @@ async function loadAll() {
             certificates.value = [];
         }
     } catch (err) {
-        errorMessage.value = err.message;
+        toast.error(err.message);
     }
 }
 
 async function fetchProxyHosts() {
     loadingProxies.value = true;
-    errorMessage.value = '';
     try {
         const data = await hostApi.listNpmProxyHosts();
         proxyHosts.value = data.proxyHosts || [];
         certificates.value = data.certificates || [];
     } catch (err) {
-        errorMessage.value = err.message;
+        toast.error(err.message);
     } finally {
         loadingProxies.value = false;
     }
@@ -94,8 +93,6 @@ onMounted(() => {
 
 async function handleSaveConfig() {
     configSaving.value = true;
-    statusMessage.value = '';
-    errorMessage.value = '';
     try {
         const saved = await hostApi.saveNpmConfig({
             url: npmConfig.value.url,
@@ -104,12 +101,12 @@ async function handleSaveConfig() {
             forwardHost: npmConfig.value.forwardHost,
         });
         npmConfig.value = { ...saved, secret: '' };
-        statusMessage.value = 'Saved Nginx Proxy Manager connection settings.';
+        toast.success('Saved Nginx Proxy Manager connection settings.');
         if (saved.configured) {
             await fetchProxyHosts();
         }
     } catch (err) {
-        errorMessage.value = err.message;
+        toast.error(err.message);
     } finally {
         configSaving.value = false;
     }
@@ -117,17 +114,15 @@ async function handleSaveConfig() {
 
 async function handleTestConnection() {
     testingConnection.value = true;
-    statusMessage.value = '';
-    errorMessage.value = '';
     try {
         const res = await hostApi.testNpmConnection({
             url: npmConfig.value.url,
             identity: npmConfig.value.identity,
             secret: npmConfig.value.secret,
         });
-        statusMessage.value = `Connected to NPM (${res.proxyHostCount} proxy hosts, ${res.certificateCount} certificates).`;
+        toast.success(`Connected to NPM (${res.proxyHostCount} proxy hosts, ${res.certificateCount} certificates).`);
     } catch (err) {
-        errorMessage.value = err.message;
+        toast.error(err.message);
     } finally {
         testingConnection.value = false;
     }
@@ -190,7 +185,6 @@ function applyInstancePreset() {
 async function handleSaveProxyHost() {
     modalSubmitting.value = true;
     modalError.value = '';
-    statusMessage.value = '';
     const payload = {
         instanceSlug: form.value.instanceSlug,
         proxyHost: {
@@ -214,10 +208,10 @@ async function handleSaveProxyHost() {
     try {
         if (editingId.value) {
             await hostApi.updateNpmProxyHost(editingId.value, payload);
-            statusMessage.value = `Updated proxy host #${editingId.value}.`;
+            toast.success(`Updated proxy host #${editingId.value}.`);
         } else {
             await hostApi.createNpmProxyHost(payload);
-            statusMessage.value = 'Created new proxy host in Nginx Proxy Manager.';
+            toast.success('Created new proxy host in Nginx Proxy Manager.');
         }
         modalOpen.value = false;
         await Promise.all([fetchProxyHosts(), hostStore.fetchInstances().catch(() => {})]);
@@ -229,14 +223,12 @@ async function handleSaveProxyHost() {
 }
 
 async function handleDeleteProxyHost(host) {
-    errorMessage.value = '';
-    statusMessage.value = '';
     try {
         await hostApi.deleteNpmProxyHost(host.id);
-        statusMessage.value = `Deleted proxy host #${host.id}.`;
+        toast.success(`Deleted proxy host #${host.id}.`);
         await Promise.all([fetchProxyHosts(), hostStore.fetchInstances().catch(() => {})]);
     } catch (err) {
-        errorMessage.value = err.message;
+        toast.error(err.message);
     }
 }
 </script>
@@ -269,13 +261,6 @@ async function handleDeleteProxyHost(host) {
                     + New Proxy Host
                 </button>
             </div>
-        </div>
-
-        <div v-if="errorMessage" class="alert alert-error text-sm">
-            <span>{{ errorMessage }}</span>
-        </div>
-        <div v-if="statusMessage" class="alert alert-success text-sm py-2">
-            <span>{{ statusMessage }}</span>
         </div>
 
         <!-- Connection Settings -->

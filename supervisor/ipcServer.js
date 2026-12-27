@@ -134,6 +134,17 @@ function startIpcServer(config, processManager, versionManager) {
                 }
             }
 
+            if (method === "GET" && pathname === "/internal/self-update") {
+                const force = url.searchParams.get("refresh") === "1" || url.searchParams.get("refresh") === "true";
+                const result = await versionManager.checkDockerImageUpdate(force);
+                return sendJson(res, 200, result);
+            }
+
+            if (method === "POST" && pathname === "/internal/self-update/upgrade") {
+                const result = await versionManager.triggerDockerUpgrade();
+                return sendJson(res, 200, result);
+            }
+
             if (method === "GET" && pathname === "/internal/versions") {
                 const catalog = await versionManager.listVersions(false);
                 return sendJson(res, 200, catalog);

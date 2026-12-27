@@ -146,6 +146,15 @@ export const hostApi = {
             body: JSON.stringify({}),
         });
     },
+    getDockerVersionStatus(refresh = false) {
+        return apiRequest(`/api/host/self-update?refresh=${refresh ? '1' : '0'}`);
+    },
+    triggerDockerUpgrade() {
+        return apiRequest('/api/host/self-update/upgrade', {
+            method: 'POST',
+            body: JSON.stringify({}),
+        });
+    },
     listAuditLogs(limit = 50) {
         return apiRequest(`/api/host/audit?limit=${encodeURIComponent(limit)}`);
     },

@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { hostApi } from '../services/hostApi';
 import { useConfigStore } from '../stores/config';
 import { useHostStore } from '../stores/host';
+import { useToastStore } from '../stores/toast';
 import { ENV_KEY_REGEX, mergeEnvRows, parseEnvText } from '../utils/envParser';
 
 const props = defineProps({
@@ -17,6 +18,7 @@ const emit = defineEmits(['close', 'update', 'backup', 'delete', 'update:tab', '
 
 const configStore = useConfigStore();
 const hostStore = useHostStore();
+const toast = useToastStore();
 const VALID_TABS = ['settings', 'domains', 'logs', 'danger'];
 const activeTab = computed(() => (VALID_TABS.includes(props.tab) ? props.tab : 'settings'));
 
@@ -580,13 +582,17 @@ async function handleSaveDomains() {
             }
         }
         resetDomainForm(props.instance, savedHost);
-        npmSuccess.value = existing?.id
+        const msg = existing?.id
             ? `Updated Nginx Proxy Manager host #${existing.id}.`
             : `Created Nginx Proxy Manager host #${savedHost?.id || ''}.`;
+        npmSuccess.value = msg;
+        toast.success(msg);
         emit('domains-updated');
         return true;
     } catch (err) {
-        npmError.value = err.message || 'Failed to update Nginx Proxy Manager domains.';
+        const msg = err.message || 'Failed to update Nginx Proxy Manager domains.';
+        npmError.value = msg;
+        toast.error(msg);
         return false;
     } finally {
         npmSaving.value = false;
@@ -604,9 +610,12 @@ async function handleRemoveDomains() {
         npmProxyHosts.value = npmProxyHosts.value.filter((h) => Number(h.id) !== removedId);
         resetDomainForm(props.instance, null);
         npmSuccess.value = 'Removed proxy host from Nginx Proxy Manager.';
+        toast.success(npmSuccess.value);
         emit('domains-updated');
     } catch (err) {
-        npmError.value = err.message || 'Failed to remove proxy host.';
+        const msg = err.message || 'Failed to remove proxy host.';
+        npmError.value = msg;
+        toast.error(msg);
     } finally {
         npmSaving.value = false;
     }

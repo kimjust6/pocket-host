@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useConfigStore } from '../stores/config';
 import { useHostStore } from '../stores/host';
+import { useToastStore } from '../stores/toast';
 import CreateInstanceModal from '../components/CreateInstanceModal.vue';
 import InstanceDetailDrawer from '../components/InstanceDetailDrawer.vue';
 
@@ -12,10 +13,10 @@ const route = useRoute();
 const router = useRouter();
 const configStore = useConfigStore();
 const hostStore = useHostStore();
+const toast = useToastStore();
 
 const createSubmitting = ref(false);
 const createError = ref('');
-const actionMessage = ref('');
 
 const selectedSlug = computed(() => (typeof route.query.project === 'string' ? route.query.project : ''));
 const activeTab = computed(() => {
@@ -100,8 +101,9 @@ async function handleCreate(payload) {
     createError.value = '';
     createSubmitting.value = true;
     try {
-        await hostStore.createInstance(payload);
+        const created = await hostStore.createInstance(payload);
         closeCreateModal();
+        toast.success(`Created "${created?.slug || payload.slug}".`);
     } catch (err) {
         createError.value = err.message || 'Failed to create instance.';
     } finally {
@@ -110,26 +112,42 @@ async function handleCreate(payload) {
 }
 
 async function handleUpdate(slug, payload) {
-    actionMessage.value = '';
-    await hostStore.updateInstance(slug, payload);
-    actionMessage.value = `Updated "${slug}".`;
+    try {
+        await hostStore.updateInstance(slug, payload);
+        toast.success(`Updated "${slug}".`);
+    } catch (err) {
+        toast.error(err.message || `Failed to update "${slug}".`);
+    }
 }
 
 async function handleBackup(slug, done) {
-    const res = await hostStore.backupInstance(slug);
-    if (typeof done === 'function') done(res);
+    try {
+        const res = await hostStore.backupInstance(slug);
+        if (typeof done === 'function') done(res);
+        toast.success(`Created backup ${res?.backupFile || ''}`.trim());
+    } catch (err) {
+        if (typeof done === 'function') done(null, err);
+        toast.error(err.message || `Failed to back up "${slug}".`);
+    }
 }
 
 async function handleDelete(slug, deleteFiles) {
-    await hostStore.deleteInstance(slug, deleteFiles);
-    closeInstanceDrawer();
-    actionMessage.value = `Deleted "${slug}".`;
+    try {
+        await hostStore.deleteInstance(slug, deleteFiles);
+        closeInstanceDrawer();
+        toast.success(`Deleted "${slug}".`);
+    } catch (err) {
+        toast.error(err.message || `Failed to delete "${slug}".`);
+    }
 }
 
 async function handleUpgradeAll() {
-    actionMessage.value = '';
-    const res = await hostStore.upgradeAllLatest();
-    actionMessage.value = `Checked latest releases (v${res?.latestVersion || 'unknown'}).`;
+    try {
+        const res = await hostStore.upgradeAllLatest();
+        toast.success(`Checked latest releases (v${res?.latestVersion || 'unknown'}).`);
+    } catch (err) {
+        toast.error(err.message || 'Failed to upgrade latest instances.');
+    }
 }
 </script>
 
@@ -203,9 +221,6 @@ async function handleUpgradeAll() {
         </div>
         <div v-if="hostStore.error" class="alert alert-error text-sm">
             <span>{{ hostStore.error }}</span>
-        </div>
-        <div v-if="actionMessage" class="alert alert-success text-sm py-2">
-            <span>{{ actionMessage }}</span>
         </div>
 
         <!-- Instance List -->

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import SiteNavbar from './components/layout/SiteNavbar.vue';
 import SiteSidebar from './components/layout/SiteSidebar.vue';
 import SiteFooter from './components/layout/SiteFooter.vue';
+import ToastContainer from './components/ToastContainer.vue';
 import { drawerOpen } from './router';
 import { useAuthStore } from './stores/auth';
 import { useConfigStore } from './stores/config';
@@ -59,4 +60,5 @@ onBeforeUnmount(() => {
         />
     </div>
     <SiteFooter />
+    <ToastContainer />
 </template>

@@ -1,59 +1,107 @@
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { hostApi } from '../services/hostApi';
 import { useHostStore } from '../stores/host';
+import { useToastStore } from '../stores/toast';
 
 const hostStore = useHostStore();
-const actionMessage = ref('');
-const actionError = ref('');
+const toast = useToastStore();
+
+const dockerStatus = ref(null);
+const checkingDocker = ref(false);
+const upgradingDocker = ref(false);
+
+const instancesByVersion = computed(() => {
+    const map = new Map();
+    for (const inst of hostStore.instances || []) {
+        const ver =
+            String(inst?.resolvedVersion || '').trim() ||
+            (inst?.versionMode === 'pinned' ? String(inst?.pinnedVersion || '').trim() : '') ||
+            String(hostStore.latestVersion || '').trim();
+        if (!ver) continue;
+        if (!map.has(ver)) {
+            map.set(ver, []);
+        }
+        map.get(ver).push(inst);
+    }
+    return map;
+});
 
 function formatBytes(bytes) {
     if (!bytes) return '—';
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+async function fetchDockerStatus(refresh = false) {
+    checkingDocker.value = true;
+    try {
+        dockerStatus.value = await hostApi.getDockerVersionStatus(refresh);
+        if (refresh) {
+            if (dockerStatus.value?.remoteError) {
+                toast.warning(dockerStatus.value.remoteError);
+            } else if (dockerStatus.value?.updateAvailable) {
+                toast.info(`PocketHost v${dockerStatus.value.latestVersion} is available on Docker Hub.`);
+            } else {
+                toast.success(`PocketHost v${dockerStatus.value?.currentVersion} is up to date.`);
+            }
+        }
+    } catch (err) {
+        if (refresh) toast.error(err.message);
+    } finally {
+        checkingDocker.value = false;
+    }
+}
+
+async function handleDockerUpgrade() {
+    upgradingDocker.value = true;
+    try {
+        await hostApi.triggerDockerUpgrade();
+        toast.success('Docker upgrade webhook triggered. Container will restart shortly.');
+    } catch (err) {
+        toast.error(err.message);
+    } finally {
+        upgradingDocker.value = false;
+    }
+}
+
 onMounted(() => {
-    hostStore.fetchVersions(false).catch(() => {});
+    Promise.allSettled([hostStore.fetchVersions(false), hostStore.fetchInstances(), fetchDockerStatus(false)]);
 });
 
 async function handleRefresh() {
-    actionError.value = '';
     try {
         await hostStore.fetchVersions(true);
+        toast.success('Refreshed GitHub releases.');
     } catch (err) {
-        actionError.value = err.message;
+        toast.error(err.message);
     }
 }
 
 async function handleDownload(version) {
-    actionError.value = '';
-    actionMessage.value = '';
     try {
         await hostStore.downloadVersion(version);
-        actionMessage.value = `Verified and cached PocketBase v${version}.`;
+        toast.success(`Verified and cached PocketBase v${version}.`);
     } catch (err) {
-        actionError.value = err.message;
+        toast.error(err.message);
     }
 }
 
 async function handleDelete(version) {
-    actionError.value = '';
-    actionMessage.value = '';
     try {
         await hostStore.deleteVersion(version);
-        actionMessage.value = `Removed cached binary v${version}.`;
+        toast.success(`Removed cached binary v${version}.`);
     } catch (err) {
-        actionError.value = err.message;
+        toast.error(err.message);
     }
 }
 
 async function handleUpgradeLatest() {
-    actionError.value = '';
-    actionMessage.value = '';
     try {
         const res = await hostStore.upgradeAllLatest();
-        actionMessage.value = `Upgraded 'latest' instances to v${res?.latestVersion || 'unknown'}.`;
+        await hostStore.fetchInstances().catch(() => {});
+        toast.success(`Upgraded 'latest' instances to v${res?.latestVersion || 'unknown'}.`);
     } catch (err) {
-        actionError.value = err.message;
+        toast.error(err.message);
     }
 }
 </script>
@@ -90,11 +138,60 @@ async function handleUpgradeLatest() {
         <div v-if="hostStore.versionsError" class="alert alert-warning text-sm">
             <span>GitHub API warning: {{ hostStore.versionsError }}</span>
         </div>
-        <div v-if="actionError" class="alert alert-error text-sm">
-            <span>{{ actionError }}</span>
-        </div>
-        <div v-if="actionMessage" class="alert alert-success text-sm py-2">
-            <span>{{ actionMessage }}</span>
+
+        <!-- PocketHost Docker Image Version -->
+        <div class="card bg-base-200 border border-base-content/10">
+            <div class="card-body p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div class="space-y-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 class="font-semibold text-base">PocketHost Docker Image</h2>
+                        <span v-if="dockerStatus?.currentVersion" class="badge badge-sm font-mono">
+                            v{{ dockerStatus.currentVersion }}
+                        </span>
+                        <span
+                            v-if="dockerStatus?.updateAvailable"
+                            class="badge badge-warning badge-sm"
+                        >
+                            Update available: v{{ dockerStatus.latestVersion }}
+                        </span>
+                        <span
+                            v-else-if="dockerStatus?.latestVersion"
+                            class="badge badge-success badge-sm badge-outline"
+                        >
+                            Up to date
+                        </span>
+                    </div>
+                    <p class="text-xs opacity-70 font-mono">
+                        {{ dockerStatus?.image || 'mletemps/pocket-host' }}
+                        <span v-if="dockerStatus?.latestVersion"> · latest tag: v{{ dockerStatus.latestVersion }}</span>
+                    </p>
+                    <p v-if="dockerStatus?.remoteError" class="text-xs text-warning">
+                        {{ dockerStatus.remoteError }}
+                    </p>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2">
+                    <button
+                        type="button"
+                        class="btn btn-outline btn-sm"
+                        :disabled="checkingDocker"
+                        @click="fetchDockerStatus(true)"
+                    >
+                        <span v-if="checkingDocker" class="loading loading-spinner loading-xs"></span>
+                        Check Docker Hub
+                    </button>
+                    <button
+                        v-if="dockerStatus?.updateAvailable"
+                        type="button"
+                        class="btn btn-primary btn-sm"
+                        :disabled="upgradingDocker"
+                        @click="handleDockerUpgrade"
+                    >
+                        <span v-if="upgradingDocker" class="loading loading-spinner loading-xs"></span>
+                        Upgrade to v{{ dockerStatus.latestVersion }}
+                    </button>
+                </div>
+            </div>
         </div>
 
         <div class="card bg-base-200 border border-base-content/10 overflow-x-auto">
@@ -104,13 +201,14 @@ async function handleUpgradeLatest() {
                         <th>Version</th>
                         <th>Published</th>
                         <th>Status</th>
+                        <th>Used By</th>
                         <th>Binary Size</th>
                         <th class="text-right">Actions</th>
                     </tr>
                 </thead>
                 <tbody>
                     <tr v-if="hostStore.loadingVersions && hostStore.versions.length === 0">
-                        <td colspan="5" class="text-center py-8">
+                        <td colspan="6" class="text-center py-8">
                             <span class="loading loading-spinner loading-sm"></span>
                         </td>
                     </tr>
@@ -125,6 +223,25 @@ async function handleUpgradeLatest() {
                         <td>
                             <span v-if="v.isDownloaded" class="badge badge-success badge-sm">Cached</span>
                             <span v-else class="badge badge-ghost badge-sm">Remote</span>
+                        </td>
+                        <td>
+                            <div v-if="(instancesByVersion.get(v.version) || []).length > 0" class="flex flex-wrap gap-1">
+                                <router-link
+                                    v-for="inst in instancesByVersion.get(v.version)"
+                                    :key="inst.slug"
+                                    :to="{ path: '/', query: { project: inst.slug } }"
+                                    class="badge badge-sm gap-1.5 font-mono hover:badge-primary transition-colors"
+                                    :class="inst.status === 'running' ? 'badge-info badge-outline' : 'badge-ghost'"
+                                    :title="`${inst.name} (${inst.status}, ${inst.versionMode})`"
+                                >
+                                    <span
+                                        class="w-1.5 h-1.5 rounded-full"
+                                        :class="inst.status === 'running' ? 'bg-success' : 'bg-base-content/40'"
+                                    ></span>
+                                    {{ inst.slug }}
+                                </router-link>
+                            </div>
+                            <span v-else class="text-xs opacity-40">—</span>
                         </td>
                         <td class="font-mono text-xs">{{ formatBytes(v.sizeBytes) }}</td>
                         <td class="text-right space-x-2">
@@ -142,7 +259,8 @@ async function handleUpgradeLatest() {
                                 v-else
                                 type="button"
                                 class="btn btn-ghost btn-xs text-error"
-                                :disabled="hostStore.busyVersions[v.version]"
+                                :disabled="hostStore.busyVersions[v.version] || (instancesByVersion.get(v.version) || []).length > 0"
+                                :title="(instancesByVersion.get(v.version) || []).length > 0 ? 'In use by active instances' : 'Remove cached binary'"
                                 @click="handleDelete(v.version)"
                             >
                                 Prune

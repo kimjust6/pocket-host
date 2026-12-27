@@ -547,6 +547,40 @@ routerAdd("DELETE", "/api/host/instances/{slug}", (e) => {
     });
 });
 
+// Docker self-update status & webhook trigger
+routerAdd("GET", "/api/host/self-update", (e) => {
+    const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    let refresh = false;
+    try {
+        const q = e.requestInfo()?.query?.refresh;
+        if (q === "1" || q === "true") refresh = true;
+    } catch (_) {}
+    const supRes = callSupervisor("GET", `/internal/self-update?refresh=${refresh ? "1" : "0"}`, null, 20);
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to check Docker version." });
+    }
+    return e.json(200, supRes.data);
+});
+
+routerAdd("POST", "/api/host/self-update/upgrade", (e) => {
+    const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    if (!isSuperuserRequest(e)) {
+        return e.json(401, { error: "Unauthorized: superuser authentication required." });
+    }
+    const { recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
+    const supRes = callSupervisor("POST", "/internal/self-update/upgrade", {}, 30);
+    if (!supRes.ok) {
+        return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to trigger Docker upgrade." });
+    }
+    recordAuditLog("system.docker_upgrade", "", "Triggered PocketHost Docker image upgrade webhook", getActorEmail(e));
+    return e.json(200, supRes.data);
+});
+
 // Version catalog & cache management
 routerAdd("GET", "/api/host/versions", (e) => {
     const { isSuperuserRequest } = require(`${__hooks}/pages/utils/http.js`);

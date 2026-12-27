@@ -8,7 +8,9 @@ const { resolveSafeVersionPaths } = require("./config.js");
 const execFileAsync = promisify(execFile);
 
 const GITHUB_RELEASES_URL = "https://api.github.com/repos/pocketbase/pocketbase/releases?per_page=30";
+const DOCKER_HUB_API_BASE = "https://hub.docker.com/v2/repositories";
 const CACHE_TTL_MS = 15 * 60 * 1000;
+const appPkg = require("../package.json");
 
 /**
  * Map Node `process.platform` and `process.arch` to PocketBase release asset suffixes.
@@ -79,6 +81,7 @@ function compareSemver(a, b) {
 function createVersionManager(config, deps = {}) {
     const fetchImpl = deps.fetch || globalThis.fetch;
     let releaseCache = { ts: 0, releases: [] };
+    let dockerCache = { ts: 0, data: null };
     const inflightDownloads = new Map();
 
     function buildHeaders() {
@@ -310,6 +313,94 @@ function createVersionManager(config, deps = {}) {
         return { version, removed: true };
     }
 
+    function normalizeDockerRepo(rawImage) {
+        let repo = String(rawImage || process.env.DOCKER_IMAGE || "mletemps/pocket-host").trim();
+        const lastColon = repo.lastIndexOf(":");
+        const lastSlash = repo.lastIndexOf("/");
+        if (lastColon > lastSlash) {
+            repo = repo.slice(0, lastColon);
+        }
+        if (!repo.includes("/")) {
+            repo = `library/${repo}`;
+        }
+        return repo;
+    }
+
+    async function checkDockerImageUpdate(force = false) {
+        const now = Date.now();
+        const currentVersion = String(process.env.POCKET_HOST_VERSION || appPkg.version || "0.0.0").trim();
+        const image = normalizeDockerRepo(config.dockerImage);
+        const webhookUrl = String(process.env.SELF_UPDATE_WEBHOOK_URL || "").trim();
+
+        if (!force && dockerCache.data && now - dockerCache.ts < CACHE_TTL_MS) {
+            return {
+                ...dockerCache.data,
+                currentVersion,
+                webhookConfigured: Boolean(webhookUrl),
+            };
+        }
+
+        let latestVersion = "";
+        let tags = [];
+        let remoteError = "";
+        try {
+            const url = `${DOCKER_HUB_API_BASE}/${image}/tags?page_size=50&ordering=last_updated`;
+            const res = await fetchImpl(url, {
+                headers: { "User-Agent": "pocket-host-supervisor", Accept: "application/json" },
+            });
+            if (!res.ok) {
+                throw new Error(`Docker Hub returned HTTP ${res.status}`);
+            }
+            const json = await res.json();
+            const results = Array.isArray(json?.results) ? json.results : [];
+            tags = results
+                .map((t) => String(t?.name || "").trim().replace(/^v/i, ""))
+                .filter((t) => /^\d+\.\d+\.\d+$/.test(t))
+                .sort((a, b) => compareSemver(b, a));
+            latestVersion = tags[0] || "";
+        } catch (err) {
+            remoteError = err.message || "Failed to check Docker Hub.";
+        }
+
+        const updateAvailable = Boolean(latestVersion && compareSemver(latestVersion, currentVersion) > 0);
+        const payload = {
+            image,
+            currentVersion,
+            latestVersion,
+            updateAvailable,
+            tags: tags.slice(0, 10),
+            checkedAt: new Date(now).toISOString(),
+            webhookConfigured: Boolean(webhookUrl),
+            remoteError,
+        };
+        if (!remoteError) {
+            dockerCache = { ts: now, data: payload };
+        }
+        return payload;
+    }
+
+    async function triggerDockerUpgrade() {
+        const webhookUrl = String(process.env.SELF_UPDATE_WEBHOOK_URL || "").trim();
+        if (!webhookUrl) {
+            const err = new Error(
+                "SELF_UPDATE_WEBHOOK_URL is not configured. Redeploy the stack in Portainer or run 'docker compose pull && docker compose up -d' on the host."
+            );
+            err.statusCode = 400;
+            throw err;
+        }
+        const headers = { "User-Agent": "pocket-host-supervisor", Accept: "application/json" };
+        const token = String(process.env.SELF_UPDATE_WEBHOOK_TOKEN || "").trim();
+        if (token) {
+            headers.Authorization = `Bearer ${token}`;
+        }
+        const res = await fetchImpl(webhookUrl, { method: "POST", headers });
+        if (!res.ok) {
+            const text = await res.text().catch(() => "");
+            throw new Error(`Self-update webhook failed (HTTP ${res.status}): ${text.slice(0, 200)}`);
+        }
+        return { ok: true, triggered: true };
+    }
+
     return {
         getPlatformTarget,
         parseChecksums,
@@ -320,6 +411,8 @@ function createVersionManager(config, deps = {}) {
         downloadAndVerify,
         ensureVersionInstalled,
         deleteCachedVersion,
+        checkDockerImageUpdate,
+        triggerDockerUpgrade,
     };
 }
 
@@ -327,5 +420,6 @@ module.exports = {
     getPlatformTarget,
     parseChecksums,
     computeFileSha256,
+    compareSemver,
     createVersionManager,
 };
