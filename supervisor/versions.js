@@ -53,6 +53,24 @@ async function computeFileSha256(filePath) {
     });
 }
 
+function parseSemverTuple(version) {
+    const match = String(version || "")
+        .trim()
+        .replace(/^v/i, "")
+        .match(/^(\d+)\.(\d+)\.(\d+)/);
+    if (!match) return [0, 0, 0];
+    return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareSemver(a, b) {
+    const pa = parseSemverTuple(a);
+    const pb = parseSemverTuple(b);
+    for (let i = 0; i < 3; i++) {
+        if (pa[i] !== pb[i]) return pa[i] - pb[i];
+    }
+    return String(a || "").localeCompare(String(b || ""), undefined, { numeric: true });
+}
+
 /**
  * Create a version manager for fetching, verifying, and caching PocketBase binaries.
  * @param {Object} config
@@ -105,7 +123,8 @@ function createVersionManager(config, deps = {}) {
                     checksumUrl: checksumAsset?.browser_download_url || "",
                 };
             })
-            .filter((rel) => /^\d+\.\d+\.\d+/.test(rel.version) && rel.downloadUrl);
+            .filter((rel) => /^\d+\.\d+\.\d+/.test(rel.version) && rel.downloadUrl)
+            .sort((a, b) => compareSemver(b.version, a.version));
 
         releaseCache = { ts: now, releases };
         return releases;
@@ -129,17 +148,16 @@ function createVersionManager(config, deps = {}) {
                 }
             } catch (_) {}
         }
-        return cached.sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }));
+        return cached.sort((a, b) => compareSemver(b.version, a.version));
     }
 
     async function resolveLatestVersion(forceRefresh = false) {
         const releases = await fetchRemoteReleases(forceRefresh);
-        if (releases.length > 0) {
-            return releases[0].version;
-        }
         const cached = listCachedVersions();
-        if (cached.length > 0) {
-            return cached[0].version;
+        const candidates = [releases[0]?.version, cached[0]?.version].filter(Boolean);
+        if (candidates.length > 0) {
+            candidates.sort((a, b) => compareSemver(b, a));
+            return candidates[0];
         }
         throw new Error("Unable to resolve latest PocketBase version from GitHub or local cache.");
     }
@@ -155,14 +173,13 @@ function createVersionManager(config, deps = {}) {
             remoteError = err.message;
         }
 
-        const latestVersion = remote[0]?.version || cached[0]?.version || "";
         const merged = new Map();
 
         for (const rel of remote) {
             const local = cachedMap.get(rel.version);
             merged.set(rel.version, {
                 version: rel.version,
-                isLatest: rel.version === latestVersion,
+                isLatest: false,
                 isDownloaded: Boolean(local),
                 sizeBytes: local?.sizeBytes || 0,
                 publishedAt: rel.publishedAt,
@@ -173,7 +190,7 @@ function createVersionManager(config, deps = {}) {
             if (!merged.has(local.version)) {
                 merged.set(local.version, {
                     version: local.version,
-                    isLatest: local.version === latestVersion,
+                    isLatest: false,
                     isDownloaded: true,
                     sizeBytes: local.sizeBytes,
                     publishedAt: "",
@@ -182,9 +199,11 @@ function createVersionManager(config, deps = {}) {
             }
         }
 
-        const versions = Array.from(merged.values()).sort((a, b) =>
-            b.version.localeCompare(a.version, undefined, { numeric: true })
-        );
+        const versions = Array.from(merged.values()).sort((a, b) => compareSemver(b.version, a.version));
+        const latestVersion = versions[0]?.version || "";
+        for (const item of versions) {
+            item.isLatest = item.version === latestVersion;
+        }
         return { latestVersion, versions, remoteError };
     }
 

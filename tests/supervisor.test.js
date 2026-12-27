@@ -4,7 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { resolveSafeInstanceDir, resolveSafeVersionPaths } = require("../supervisor/config.js");
-const { parseChecksums } = require("../supervisor/versions.js");
+const { parseChecksums, createVersionManager } = require("../supervisor/versions.js");
 const { resolveProxyTarget, sendUnavailableResponse } = require("../supervisor/proxy.js");
 const { shouldAutostartOnBoot } = require("../supervisor/processManager.js");
 
@@ -126,5 +126,49 @@ describe("supervisor path safety & checksums", () => {
         assert.equal(shouldAutostartOnBoot({ autostart: true, status: "stopped" }), false);
         assert.equal(shouldAutostartOnBoot({ autostart: true, status: "error" }), false);
         assert.equal(shouldAutostartOnBoot({ autostart: false, status: "running" }), false);
+    });
+
+    it("picks the highest semver as latestVersion even if GitHub releases are out of order", async () => {
+        const suffix = process.platform === "darwin" ? "darwin" : "linux";
+        const arch = process.arch === "arm64" ? "arm64" : "amd64";
+        const assetSuffix = `${suffix}_${arch}.zip`;
+        const mockFetch = async () => ({
+            ok: true,
+            status: 200,
+            json: async () => [
+                {
+                    tag_name: "v0.25.9",
+                    draft: false,
+                    prerelease: false,
+                    assets: [{ name: `pocketbase_0.25.9_${assetSuffix}`, browser_download_url: "https://example.com/0.25.9.zip" }],
+                },
+                {
+                    tag_name: "v0.36.10",
+                    draft: false,
+                    prerelease: false,
+                    assets: [{ name: `pocketbase_0.36.10_${assetSuffix}`, browser_download_url: "https://example.com/0.36.10.zip" }],
+                },
+                {
+                    tag_name: "v0.36.2",
+                    draft: false,
+                    prerelease: false,
+                    assets: [{ name: `pocketbase_0.36.2_${assetSuffix}`, browser_download_url: "https://example.com/0.36.2.zip" }],
+                },
+            ],
+        });
+
+        const vm = createVersionManager(
+            { versionsDir: path.join(os.tmpdir(), `pockethost-ver-test-${Date.now()}`) },
+            { fetch: mockFetch }
+        );
+        const res = await vm.listVersions(true);
+        assert.equal(res.latestVersion, "0.36.10");
+        assert.deepEqual(
+            res.versions.map((v) => v.version),
+            ["0.36.10", "0.36.2", "0.25.9"]
+        );
+        assert.equal(res.versions[0].isLatest, true);
+        assert.equal(res.versions[1].isLatest, false);
+        assert.equal(await vm.resolveLatestVersion(false), "0.36.10");
     });
 });
