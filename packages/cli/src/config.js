@@ -171,12 +171,14 @@ function resolveConnection(overrides = {}, cwd = process.cwd()) {
         overrides.user ||
         process.env.POCKETHOST_USER ||
         process.env.ADMIN_EMAIL ||
+        projectCfg.user ||
         globalCfg.user ||
         "";
     const password =
         overrides.password ||
         process.env.POCKETHOST_PASS ||
         process.env.ADMIN_PASSWORD ||
+        projectCfg.password ||
         "";
     const projectKeyPath =
         typeof projectCfg.keyPath === "string" && projectCfg.keyPath.trim()
@@ -188,7 +190,12 @@ function resolveConnection(overrides = {}, cwd = process.cwd()) {
         projectKeyPath ||
         globalCfg.keyPath ||
         "";
-    const token = overrides.token || process.env.POCKETHOST_TOKEN || globalCfg.token || "";
+    const token =
+        overrides.token ||
+        process.env.POCKETHOST_TOKEN ||
+        projectCfg.token ||
+        globalCfg.token ||
+        "";
     const slug = (
         overrides.slug ||
         process.env.POCKETHOST_SLUG ||

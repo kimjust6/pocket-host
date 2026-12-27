@@ -140,6 +140,7 @@ describe("mlt-cli / pocket-host-push CLI", () => {
                 port: 2229,
                 httpUrl: "https://host.example.com/",
                 user: "deploy@example.com",
+                password: "rc-password",
                 restart: true,
                 clean: true,
                 prune: false,
@@ -149,6 +150,17 @@ describe("mlt-cli / pocket-host-push CLI", () => {
             })
         );
 
+        const prevEnv = {
+            POCKETHOST_USER: process.env.POCKETHOST_USER,
+            POCKETHOST_PASS: process.env.POCKETHOST_PASS,
+            ADMIN_EMAIL: process.env.ADMIN_EMAIL,
+            ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
+        };
+        delete process.env.POCKETHOST_USER;
+        delete process.env.POCKETHOST_PASS;
+        delete process.env.ADMIN_EMAIL;
+        delete process.env.ADMIN_PASSWORD;
+
         try {
             const fromSub = parseArgs(["push"], sub);
             assert.equal(fromSub.slug, "wedding-site");
@@ -156,6 +168,8 @@ describe("mlt-cli / pocket-host-push CLI", () => {
             assert.equal(fromSub.host, "10.10.0.2");
             assert.equal(fromSub.port, 2229);
             assert.equal(fromSub.httpUrl, "https://host.example.com");
+            assert.equal(fromSub.user, "deploy@example.com");
+            assert.equal(fromSub.password, "rc-password");
             assert.equal(fromSub.restart, true);
             assert.equal(fromSub.clean, true);
             assert.equal(fromSub.prune, false);
@@ -172,6 +186,10 @@ describe("mlt-cli / pocket-host-push CLI", () => {
             assert.equal(overridden.dir, sub);
             assert.equal(overridden.host, "192.168.1.10");
         } finally {
+            for (const [k, v] of Object.entries(prevEnv)) {
+                if (v === undefined) delete process.env[k];
+                else process.env[k] = v;
+            }
             fs.rmSync(root, { recursive: true, force: true });
         }
     });
