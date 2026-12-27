@@ -155,7 +155,10 @@ function createVersionManager(config, deps = {}) {
     }
 
     async function resolveLatestVersion(forceRefresh = false) {
-        const releases = await fetchRemoteReleases(forceRefresh);
+        let releases = [];
+        try {
+            releases = await fetchRemoteReleases(forceRefresh);
+        } catch (_) {}
         const cached = listCachedVersions();
         const candidates = [releases[0]?.version, cached[0]?.version].filter(Boolean);
         if (candidates.length > 0) {

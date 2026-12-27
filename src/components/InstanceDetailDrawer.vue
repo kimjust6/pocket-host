@@ -518,8 +518,9 @@ function handleSaveSettings() {
 async function handleBackup() {
     if (!props.instance) return;
     backupMessage.value = '';
-    emit('backup', props.instance.slug, (res) => {
-        backupMessage.value = res?.backupFile ? `Saved ${res.backupFile}` : 'Backup complete';
+    emit('backup', props.instance.slug, (res, err) => {
+        if (err || !res) return;
+        backupMessage.value = res.backupFile ? `Saved ${res.backupFile}` : 'Backup complete';
     });
 }
 
@@ -643,7 +644,14 @@ function loadMatchedExistingHost() {
             <header class="px-6 py-4 border-b border-base-content/10 flex items-center justify-between gap-4">
                 <div>
                     <h2 class="text-lg font-bold text-base-content">{{ instance.name }}</h2>
-                    <p class="text-xs font-mono opacity-70">/data/instances/{{ instance.slug }} · port {{ instance.port }}</p>
+                    <p class="text-xs font-mono opacity-70">
+                        /data/instances/{{ instance.slug }} ·
+                        {{
+                            configStore.routingMode === 'subdomain' && configStore.baseDomain
+                                ? `${instance.slug}.${configStore.baseDomain}`
+                                : `port ${instance.port}`
+                        }}
+                    </p>
                 </div>
                 <button type="button" class="btn btn-ghost btn-sm btn-square" @click="requestClose" aria-label="Close details">
                     ✕
@@ -817,7 +825,12 @@ function loadMatchedExistingHost() {
                             <div>
                                 <h3 class="font-semibold text-sm">Domains &amp; Nginx Proxy Manager</h3>
                                 <p class="text-[11px] opacity-60">
-                                    Changes here update Nginx Proxy Manager directly for port {{ instance.port }}.
+                                    Changes here update Nginx Proxy Manager directly for
+                                    {{
+                                        configStore.routingMode === 'subdomain'
+                                            ? `port ${defaultForwardPort} (subdomain proxy)`
+                                            : `port ${instance.port}`
+                                    }}.
                                 </p>
                             </div>
                             <button

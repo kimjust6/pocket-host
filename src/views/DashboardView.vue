@@ -253,7 +253,14 @@ async function handleUpgradeAll() {
                     <div class="flex items-start justify-between gap-3">
                         <div>
                             <h2 class="font-bold text-lg text-base-content">{{ inst.name }}</h2>
-                            <p class="text-xs font-mono opacity-70">/data/instances/{{ inst.slug }} · :{{ inst.port }}</p>
+                            <p class="text-xs font-mono opacity-70">
+                                /data/instances/{{ inst.slug }} ·
+                                {{
+                                    configStore.routingMode === 'subdomain' && configStore.baseDomain
+                                        ? `${inst.slug}.${configStore.baseDomain}`
+                                        : `:${inst.port}`
+                                }}
+                            </p>
                         </div>
                         <span class="badge badge-sm uppercase font-semibold" :class="statusBadgeClass(inst.status)">
                             {{ inst.status }}

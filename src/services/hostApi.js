@@ -1,5 +1,11 @@
 const AUTH_STORAGE_KEY = 'pockethost_superuser_auth';
 
+let onUnauthorizedCallback = null;
+
+export function setUnauthorizedHandler(fn) {
+    onUnauthorizedCallback = typeof fn === 'function' ? fn : null;
+}
+
 export function readJsonScript(id, fallback = null) {
     if (typeof document === 'undefined') return fallback;
     const el = document.getElementById(id);
@@ -50,6 +56,12 @@ async function apiRequest(url, options = {}) {
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) {
+        if (res.status === 401 && auth.token && !url.includes('/auth-with-password') && !url.includes('/api/host/setup')) {
+            saveStoredAuth('', null);
+            if (typeof onUnauthorizedCallback === 'function') {
+                onUnauthorizedCallback();
+            }
+        }
         const message = data?.error || data?.message || `Request failed (HTTP ${res.status})`;
         const err = new Error(message);
         err.status = res.status;
@@ -210,18 +222,20 @@ export const hostApi = {
                 if (typeof onOpen === 'function') onOpen();
                 const entries = Array.isArray(data?.logs) ? data.logs : [];
                 let start = 0;
-                if (lastKey && lastIndex > 0 && lastIndex <= entries.length) {
-                    const prev = entries[lastIndex - 1];
-                    const prevKey = `${prev?.ts || ''}|${prev?.stream || ''}|${prev?.line || ''}`;
-                    if (prevKey === lastKey) {
-                        start = lastIndex;
+                if (lastKey) {
+                    for (let i = entries.length - 1; i >= 0; i -= 1) {
+                        const entry = entries[i];
+                        const key = `${entry?.ts || ''}|${entry?.stream || ''}|${entry?.line || ''}`;
+                        if (key === lastKey) {
+                            start = i + 1;
+                            break;
+                        }
                     }
                 }
                 for (let i = start; i < entries.length; i += 1) {
                     const entry = entries[i];
                     onEntry(entry);
                     lastKey = `${entry?.ts || ''}|${entry?.stream || ''}|${entry?.line || ''}`;
-                    lastIndex = i + 1;
                 }
             } catch (err) {
                 if (!closed && typeof onError === 'function') onError(err);

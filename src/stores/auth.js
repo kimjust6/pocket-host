@@ -20,15 +20,15 @@ export const useAuthStore = defineStore('auth', () => {
             needsSetup.value = false;
         }
 
-        if (token.value && !needsSetup.value) {
+        if (needsSetup.value) {
+            logout();
+        } else if (token.value) {
             try {
                 const refreshed = await hostApi.refreshAuth();
                 token.value = refreshed.token;
                 user.value = refreshed.record;
             } catch (_) {
-                hostApi.logout();
-                token.value = '';
-                user.value = null;
+                logout();
             }
         }
         initialized.value = true;

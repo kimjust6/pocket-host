@@ -1,6 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { ref } from 'vue';
+import { setUnauthorizedHandler } from '../services/hostApi';
 import { useAuthStore } from '../stores/auth';
+import { useToastStore } from '../stores/toast';
 
 const DashboardView = () => import('../views/DashboardView.vue');
 const ProxiesView = () => import('../views/ProxiesView.vue');
@@ -43,6 +45,30 @@ export function createAppRouter() {
         drawerOpen.value = false;
         if (to.meta?.title && typeof document !== 'undefined') {
             document.title = to.meta.title;
+        }
+    });
+
+    let handlingUnauthorized = false;
+    setUnauthorizedHandler(() => {
+        if (handlingUnauthorized) return;
+        handlingUnauthorized = true;
+        try {
+            const authStore = useAuthStore();
+            const wasAuthenticated = authStore.isAuthenticated;
+            authStore.logout();
+            drawerOpen.value = false;
+
+            const current = router.currentRoute.value;
+            if (current?.name !== 'login') {
+                if (wasAuthenticated) {
+                    useToastStore().warning('Session expired. Please sign in again.');
+                }
+                router.replace({ name: 'login' }).catch(() => {});
+            }
+        } finally {
+            setTimeout(() => {
+                handlingUnauthorized = false;
+            }, 500);
         }
     });
 

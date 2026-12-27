@@ -212,7 +212,8 @@ function startIpcServer(config, processManager, versionManager) {
 
             return sendJson(res, 404, { error: "Unknown IPC endpoint." });
         } catch (err) {
-            return sendJson(res, 500, { error: err?.message || "Supervisor internal error." });
+            const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+            return sendJson(res, statusCode, { error: err?.message || "Supervisor internal error." });
         }
     });
 

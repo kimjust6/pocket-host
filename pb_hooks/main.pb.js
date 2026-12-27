@@ -510,13 +510,15 @@ routerAdd("DELETE", "/api/host/instances/{slug}", (e) => {
                 { npmConfig: npmCfg },
                 20
             );
-            if (!delRes.ok) {
+            const delErr = String(delRes.data?.error || "");
+            const alreadyMissing = delRes.status === 404 || /HTTP 404/i.test(delErr);
+            if (!delRes.ok && !alreadyMissing) {
                 return e.json(delRes.status || 502, {
-                    error: delRes.data?.error || "Failed to delete linked Nginx Proxy Manager host. Instance was not deleted.",
+                    error: delErr || "Failed to delete linked Nginx Proxy Manager host. Instance was not deleted.",
                 });
             }
-            npmDeleted = true;
-            deletedProxyId = targetProxyId;
+            npmDeleted = delRes.ok;
+            deletedProxyId = delRes.ok ? targetProxyId : 0;
         }
     }
 

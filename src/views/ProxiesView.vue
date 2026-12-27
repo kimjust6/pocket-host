@@ -53,7 +53,6 @@ const instanceByProxyId = computed(() => {
 });
 
 async function loadAll() {
-    errorMessage.value = '';
     try {
         const [cfg] = await Promise.all([
             hostApi.getNpmConfig(),
