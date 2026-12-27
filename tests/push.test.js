@@ -6,7 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 
 const { parseArgs, stagePocketPagesBundle } = require("../scripts/push.js");
-const { pruneRemoteStale, runPush, countDirectories, createProgressReporter } = require("../packages/cli/src/push.js");
+const { pruneRemoteStale, runPush, countDirectories, createProgressReporter, uploadStagedBundle } = require("../packages/cli/src/push.js");
 const cliPkg = require("../packages/cli/package.json");
 
 describe("mlt-cli / pocket-host-push CLI", () => {
@@ -330,6 +330,73 @@ describe("mlt-cli / pocket-host-push CLI", () => {
             assert.equal(chunks[chunks.length - 1], "\r\x1b[K");
         } finally {
             fs.rmSync(localDir, { recursive: true, force: true });
+        }
+    });
+
+    it("reports overall file and byte progress while uploading directories and files", async () => {
+        const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), "ph-upload-"));
+        const modFile = path.join(stagingDir, "node_modules", "pkg", "index.js");
+        const hookFile = path.join(stagingDir, "pb_hooks", "main.pb.js");
+        const pkgFile = path.join(stagingDir, "package.json");
+        fs.mkdirSync(path.dirname(modFile), { recursive: true });
+        fs.mkdirSync(path.dirname(hookFile), { recursive: true });
+        fs.writeFileSync(modFile, "module.exports = 1;");
+        fs.writeFileSync(hookFile, "// hook");
+        fs.writeFileSync(pkgFile, '{"name":"demo"}');
+
+        const listeners = new Map();
+        const mockSftp = {
+            on(event, fn) {
+                if (!listeners.has(event)) listeners.set(event, new Set());
+                listeners.get(event).add(fn);
+            },
+            removeListener(event, fn) {
+                listeners.get(event)?.delete(fn);
+            },
+            async uploadDir(srcDir, dstDir) {
+                const walk = (dir, remote) => {
+                    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                        const src = path.join(dir, entry.name);
+                        const dst = `${remote}/${entry.name}`;
+                        if (entry.isDirectory()) {
+                            walk(src, dst);
+                        } else {
+                            for (const fn of listeners.get("upload") || []) {
+                                fn({ source: src, destination: dst });
+                            }
+                        }
+                    }
+                };
+                walk(srcDir, dstDir);
+            },
+            async fastPut() {},
+        };
+
+        const chunks = [];
+        const fakeStream = {
+            isTTY: true,
+            columns: 120,
+            write(s) {
+                chunks.push(s);
+            },
+        };
+
+        try {
+            const totalBytes =
+                fs.statSync(modFile).size + fs.statSync(hookFile).size + fs.statSync(pkgFile).size;
+            await uploadStagedBundle(
+                mockSftp,
+                stagingDir,
+                "/sc2",
+                { files: 3, bytes: totalBytes },
+                { stream: fakeStream }
+            );
+            assert.ok(chunks.some((c) => c.includes("100% (3/3 files,")));
+            assert.ok(chunks.some((c) => c.includes("node_modules/pkg/index.js")));
+            assert.equal(listeners.get("upload")?.size || 0, 0);
+            assert.equal(chunks[chunks.length - 1], "\r\x1b[K");
+        } finally {
+            fs.rmSync(stagingDir, { recursive: true, force: true });
         }
     });
 });

@@ -1,0 +1,10 @@
+{
+  "slug": "sc2",
+  "dir": ".",
+  "host": "192.168.68.71",
+  "port": 2222,
+  "httpUrl": "http://192.168.68.71:8090",
+  "restart": true,
+  "clean": false,
+  "prune": true
+}

@@ -17,7 +17,9 @@ const extraArgs = process.argv.slice(2);
 const dryRun = extraArgs.includes("--dry-run");
 const token = String(process.env.NPM_AUTH_TOKEN || "").trim();
 
-execFileSync(npmBin, ["run", "check"], { cwd: rootDir, stdio: "inherit" });
+const npmExecOpts = { stdio: "inherit", shell: process.platform === "win32" };
+
+execFileSync(npmBin, ["run", "check"], { cwd: rootDir, ...npmExecOpts });
 
 const cliPkgPath = path.join(cliDir, "package.json");
 const originalCliPkg = dryRun ? fs.readFileSync(cliPkgPath, "utf8") : null;
@@ -34,7 +36,7 @@ try {
         fs.writeFileSync(npmrcPath, `//registry.npmjs.org/:_authToken=${token}\n`, { mode: 0o600 });
         publishArgs.push("--userconfig", npmrcPath);
     }
-    execFileSync(npmBin, publishArgs, { stdio: "inherit" });
+    execFileSync(npmBin, publishArgs, npmExecOpts);
 } finally {
     if (dryRun && originalCliPkg !== null) {
         fs.writeFileSync(cliPkgPath, originalCliPkg);

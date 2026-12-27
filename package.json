@@ -1,7 +1,7 @@
 {
   "name": "pocket-host",
   "private": true,
-  "version": "1.0.22",
+  "version": "1.0.23",
   "license": "SEE LICENSE IN LICENSE",
   "description": "Self-hosted, Dockerized multi-instance PocketBase manager built with PocketPages, Vue 3, and a Node.js supervisor.",
   "bin": {
@@ -15,7 +15,7 @@
     "push": "node scripts/push.js",
     "publish": "node scripts/publish-cli.js",
     "typegen": "node scripts/typegen.mjs",
-    "check": "node -c pb_hooks/main.pb.js && node -c pb_hooks/pages/+middleware.js && for f in pb_hooks/pages/utils/*.js supervisor/*.js scripts/*.js packages/cli/bin/*.js packages/cli/src/*.js packages/cli/src/commands/*.js; do node -c \"$f\" || exit 1; done",
+    "check": "node -e \"const fs=require('fs'),path=require('path'),{execFileSync}=require('child_process'); for(const d of ['pb_hooks','pb_hooks/pages','pb_hooks/pages/utils','supervisor','scripts','packages/cli/bin','packages/cli/src','packages/cli/src/commands']){ for(const f of fs.readdirSync(d)){ if(f.endsWith('.js')) execFileSync(process.execPath,['-c',path.join(d,f)],{stdio:'inherit'}); } }\"",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test tests/*.test.js && vitest run"

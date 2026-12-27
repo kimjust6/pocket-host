@@ -221,12 +221,16 @@ function countDirectories(dir) {
 /**
  * Create a lightweight single-line TTY progress reporter that clears cleanly
  * around log lines and degrades to plain line logging when not attached to a TTY.
- * @param {{ total: number, stream?: NodeJS.WriteStream, width?: number }} opts
+ * @param {{ total: number, stream?: NodeJS.WriteStream, width?: number, formatDetails?: (state: Record<string, any>, clamped: number, total: number) => string }} opts
  */
-function createProgressReporter({ total, stream = process.stdout, width = 20 }) {
+function createProgressReporter({ total, stream = process.stdout, width = 20, formatDetails = null }) {
     const safeTotal = Math.max(1, total || 1);
     let active = false;
     let lastState = { current: 0, pruned: 0, label: "" };
+    const format =
+        typeof formatDetails === "function"
+            ? formatDetails
+            : (state, clamped, totalCount) => `(${clamped}/${totalCount} dirs, ${state.pruned} pruned)`;
 
     function render(state) {
         if (!stream.isTTY) return;
@@ -235,7 +239,7 @@ function createProgressReporter({ total, stream = process.stdout, width = 20 }) 
         const filled = Math.round(ratio * width);
         const bar = `${"█".repeat(filled)}${"░".repeat(width - filled)}`;
         const pct = Math.round(ratio * 100);
-        const prefix = `[push] [${bar}] ${String(pct).padStart(3, " ")}% (${clamped}/${safeTotal} dirs, ${state.pruned} pruned)`;
+        const prefix = `[push] [${bar}] ${String(pct).padStart(3, " ")}% ${format(state, clamped, safeTotal)}`;
         const cols = stream.columns || 100;
         const maxLabel = Math.max(0, cols - prefix.length - 2);
         let suffix = "";
@@ -423,6 +427,86 @@ async function pruneRemoteStale(sftp, remoteDir, localDir, opts = {}) {
     }
 
     return pruned;
+}
+
+/**
+ * Upload all staged files and directories over SFTP while reporting overall
+ * file and byte progress (including nested files inside `node_modules/`).
+ * @param {import("ssh2-sftp-client")} sftp
+ * @param {string} stagingDir
+ * @param {string} remoteRoot
+ * @param {{ files: number, bytes: number }} [stats]
+ * @param {{ stream?: NodeJS.WriteStream }} [opts]
+ */
+async function uploadStagedBundle(sftp, stagingDir, remoteRoot, stats = null, opts = {}) {
+    const totals = stats || countFilesAndBytes(stagingDir);
+    const totalFiles = Math.max(1, totals.files || 0);
+    const totalBytes = Math.max(0, totals.bytes || 0);
+    const stream = opts.stream || process.stdout;
+
+    const progress = createProgressReporter({
+        total: totalFiles,
+        stream,
+        formatDetails(state, clamped, safeTotal) {
+            const uploadedMb = (state.bytes / (1024 * 1024)).toFixed(1);
+            const totalMb = (state.totalBytes / (1024 * 1024)).toFixed(1);
+            return `(${clamped}/${safeTotal} files, ${uploadedMb}/${totalMb} MB)`;
+        },
+    });
+
+    let uploadedFiles = 0;
+    let uploadedBytes = 0;
+    let lastMilestonePct = 0;
+
+    const recordFile = (localPath) => {
+        uploadedFiles += 1;
+        if (localPath) {
+            try {
+                uploadedBytes += fs.statSync(localPath).size;
+            } catch (_) {}
+        }
+        const relPath = localPath ? path.relative(stagingDir, localPath).replace(/\\/g, "/") : "";
+        progress.update({
+            current: uploadedFiles,
+            bytes: uploadedBytes,
+            totalBytes,
+            label: relPath,
+        });
+        if (!stream.isTTY) {
+            const pct = Math.min(100, Math.round((uploadedFiles / totalFiles) * 100));
+            if (pct >= lastMilestonePct + 20 || uploadedFiles === totalFiles) {
+                lastMilestonePct = pct;
+                const uploadedMb = (uploadedBytes / (1024 * 1024)).toFixed(1);
+                const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+                console.log(`[push] Upload progress: ${pct}% (${uploadedFiles}/${totalFiles} files, ${uploadedMb}/${totalMb} MB)`);
+            }
+        }
+    };
+
+    const onUpload = (info) => recordFile(info?.source);
+    if (typeof sftp.on === "function") {
+        sftp.on("upload", onUpload);
+    }
+
+    try {
+        for (const entry of fs.readdirSync(stagingDir, { withFileTypes: true })) {
+            const localPath = path.join(stagingDir, entry.name);
+            const remotePath = `${remoteRoot}/${entry.name}`;
+            if (entry.isDirectory()) {
+                progress.log(`[push] Uploading directory ${entry.name}/...`);
+                await sftp.uploadDir(localPath, remotePath);
+            } else if (entry.isFile()) {
+                progress.log(`[push] Uploading ${entry.name}...`);
+                await sftp.fastPut(localPath, remotePath);
+                recordFile(localPath);
+            }
+        }
+    } finally {
+        if (typeof sftp.removeListener === "function") {
+            sftp.removeListener("upload", onUpload);
+        }
+        progress.finish();
+    }
 }
 
 async function restartRemoteInstance(httpUrl, slug, user, password) {
@@ -661,17 +745,7 @@ async function runPush(argv = process.argv.slice(2), ctx = {}) {
                 }
             }
 
-            for (const entry of fs.readdirSync(stagingDir, { withFileTypes: true })) {
-                const localPath = path.join(stagingDir, entry.name);
-                const remotePath = `${remoteRoot}/${entry.name}`;
-                if (entry.isDirectory()) {
-                    console.log(`[push] Uploading directory ${entry.name}/...`);
-                    await sftp.uploadDir(localPath, remotePath);
-                } else if (entry.isFile()) {
-                    console.log(`[push] Uploading ${entry.name}...`);
-                    await sftp.fastPut(localPath, remotePath);
-                }
-            }
+            await uploadStagedBundle(sftp, stagingDir, remoteRoot, stats);
             console.log(`[push] Upload complete to /data/instances/${opts.slug}/.`);
         } finally {
             await sftp.end();
@@ -698,5 +772,6 @@ module.exports = {
     createProgressReporter,
     pruneRemoteStale,
     promptAndSaveConfig,
+    uploadStagedBundle,
     runPush,
 };
