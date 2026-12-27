@@ -168,6 +168,14 @@ function buildDomainNames(subdomainRaw, domainRaw) {
     return Array.from(new Set(mapped));
 }
 
+const defaultForwardPort = computed(() => {
+    if (configStore.routingMode === 'subdomain') {
+        const host = String(domainForwardHost.value || npmForwardHost.value || configStore.publicHost || '').trim().toLowerCase();
+        return host === 'pocket-host' ? 8080 : 8090;
+    }
+    return Number(props.instance?.port) || nextAvailablePort.value;
+});
+
 const nextAvailablePort = computed(() => {
     const used = new Set();
     for (const item of hostStore.instances || []) {
@@ -295,7 +303,7 @@ function resetDomainForm(inst, proxyHost = null) {
                 : [{ subdomain: inst?.slug || '', domain: base }];
         domainForwardScheme.value = proxyHost.forward_scheme === 'https' ? 'https' : 'http';
         domainForwardHost.value = proxyHost.forward_host || npmForwardHost.value || configStore.publicHost || 'pocket-host';
-        domainForwardPort.value = Number(proxyHost.forward_port) || Number(inst?.port) || nextAvailablePort.value;
+        domainForwardPort.value = Number(proxyHost.forward_port) || defaultForwardPort.value;
         domainCertId.value = Number(proxyHost.certificate_id) || defaultCertId;
         domainSslForced.value = Boolean(proxyHost.ssl_forced);
         domainHttp2.value = Boolean(proxyHost.http2_support);
@@ -309,7 +317,7 @@ function resetDomainForm(inst, proxyHost = null) {
         }
         domainForwardScheme.value = 'http';
         domainForwardHost.value = npmForwardHost.value || configStore.publicHost || 'pocket-host';
-        domainForwardPort.value = Number(inst?.port) || nextAvailablePort.value;
+        domainForwardPort.value = defaultForwardPort.value;
         domainCertId.value = defaultCertId;
         domainSslForced.value = Boolean(base);
         domainHttp2.value = false;
@@ -539,7 +547,7 @@ async function handleSaveDomains() {
         return false;
     }
 
-    const forwardPort = Number(domainForwardPort.value) || Number(props.instance.port) || nextAvailablePort.value;
+    const forwardPort = Number(domainForwardPort.value) || defaultForwardPort.value;
     if (!Number.isInteger(forwardPort) || forwardPort < 1 || forwardPort > 65535) {
         npmError.value = 'Destination port must be between 1 and 65535.';
         return false;
@@ -904,7 +912,7 @@ function loadMatchedExistingHost() {
                                         type="number"
                                         min="1"
                                         max="65535"
-                                        :placeholder="String(instance.port || nextAvailablePort)"
+                                        :placeholder="String(defaultForwardPort)"
                                         aria-label="Destination port"
                                         class="input input-bordered input-sm font-mono bg-base-200"
                                     />
