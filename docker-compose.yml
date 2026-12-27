@@ -37,6 +37,7 @@ services:
       # Hours between background checks for "latest" instances (0 disables periodic auto-upgrade)
       AUTO_UPDATE_INTERVAL_HOURS: "${AUTO_UPDATE_INTERVAL_HOURS:-12}"
       # Optional Nginx Proxy Manager (NPM) API integration (also configurable in UI under /proxies)
+      # When NPM is behind Authelia, attach to NPM's Docker network and use its internal container URL (e.g. http://nginx-proxy-manager-app-1:81)
       NPM_URL: "${NPM_URL:-}"
       NPM_IDENTITY: "${NPM_IDENTITY:-}"
       NPM_SECRET: "${NPM_SECRET:-}"
@@ -44,6 +45,14 @@ services:
     volumes:
       # Replace with a host path (e.g. /srv/pocket-host:/data) to browse instance subfolders directly
       - pocket_host_data:/data
+    # Uncomment to join an external Nginx Proxy Manager Docker network (bypasses Authelia on internal API calls):
+    # networks:
+    #   - default
+    #   - nginx-proxy-manager_default
 
 volumes:
   pocket_host_data:
+
+# networks:
+#   nginx-proxy-manager_default:
+#     external: true

@@ -445,14 +445,19 @@ routerAdd("GET", "/api/host/instances/{slug}/logs", (e) => {
     });
 });
 
-// Delete an instance (and optionally remove its subfolder directory)
+// Delete an instance (and optionally remove its subfolder directory + linked NPM proxy host)
 routerAdd("DELETE", "/api/host/instances/{slug}", (e) => {
     const { isSuperuserRequest, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
 
-    const { findInstanceBySlug, deleteInstanceRecord, recordAuditLog } = require(`${__hooks}/pages/utils/pocket.js`);
+    const {
+        findInstanceBySlug,
+        deleteInstanceRecord,
+        getNpmSettings,
+        recordAuditLog,
+    } = require(`${__hooks}/pages/utils/pocket.js`);
     const { callSupervisor } = require(`${__hooks}/pages/utils/supervisorClient.js`);
 
     const slug = e.request.pathValue("slug");
@@ -461,11 +466,59 @@ routerAdd("DELETE", "/api/host/instances/{slug}", (e) => {
         return e.json(404, { error: "Instance not found." });
     }
 
+    const npmProxyHostId = Number(record.get("npmProxyHostId")) || 0;
+    const instancePort = Number(record.get("port")) || 0;
+    const npmDomain = String(record.get("npmDomain") || "").trim().toLowerCase();
+
     let deleteFiles = true;
     try {
         const q = e.requestInfo()?.query?.deleteFiles;
         if (q === "false" || q === "0") deleteFiles = false;
     } catch (_) {}
+
+    let npmDeleted = false;
+    let deletedProxyId = 0;
+    const npmCfg = getNpmSettings();
+    if (npmCfg.url && npmCfg.identity && npmCfg.secret) {
+        let targetProxyId = npmProxyHostId;
+        if (targetProxyId <= 0) {
+            const listRes = callSupervisor("POST", "/internal/npm/proxy-hosts/list", { npmConfig: npmCfg }, 20);
+            if (!listRes.ok) {
+                return e.json(listRes.status || 502, {
+                    error: listRes.data?.error || "Failed to check Nginx Proxy Manager. Instance was not deleted.",
+                });
+            }
+            const hosts = Array.isArray(listRes.data?.proxyHosts) ? listRes.data.proxyHosts : [];
+            const matched =
+                hosts.find((h) => instancePort > 0 && Number(h.forward_port) === instancePort) ||
+                (npmDomain
+                    ? hosts.find(
+                          (h) =>
+                              Array.isArray(h.domain_names) &&
+                              h.domain_names.some((d) => String(d).trim().toLowerCase() === npmDomain)
+                      )
+                    : null);
+            if (matched?.id) {
+                targetProxyId = Number(matched.id) || 0;
+            }
+        }
+
+        if (targetProxyId > 0) {
+            const delRes = callSupervisor(
+                "POST",
+                `/internal/npm/proxy-hosts/${targetProxyId}/delete`,
+                { npmConfig: npmCfg },
+                20
+            );
+            if (!delRes.ok) {
+                return e.json(delRes.status || 502, {
+                    error: delRes.data?.error || "Failed to delete linked Nginx Proxy Manager host. Instance was not deleted.",
+                });
+            }
+            npmDeleted = true;
+            deletedProxyId = targetProxyId;
+        }
+    }
 
     const supRes = callSupervisor(
         "DELETE",
@@ -477,9 +530,21 @@ routerAdd("DELETE", "/api/host/instances/{slug}", (e) => {
         return e.json(supRes.status || 502, { error: supRes.data?.error || "Failed to stop/remove instance." });
     }
 
+    const actor = getActorEmail(e);
     deleteInstanceRecord(record);
-    recordAuditLog("instance.delete", slug, `Deleted instance (deleteFiles=${deleteFiles})`, getActorEmail(e));
-    return e.json(200, { ok: true, slug });
+    recordAuditLog(
+        "instance.delete",
+        slug,
+        `Deleted instance (deleteFiles=${deleteFiles}${npmDeleted ? `, npmProxyHostId=${deletedProxyId} deleted` : ""})`,
+        actor
+    );
+    return e.json(200, {
+        ok: true,
+        slug,
+        deleteFiles,
+        npmDeleted,
+        npmProxyHostId: deletedProxyId,
+    });
 });
 
 // Version catalog & cache management

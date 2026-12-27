@@ -130,6 +130,7 @@ npm test        # Run Node unit tests (tests/*.test.js) and Vitest store tests
 3. **Configure Networking:**
    - **Port mode (LAN / IP):** Keep `ROUTING_MODE=port`, map an instance port range (e.g. `18000-18020:18000-18020`), and optionally set `PUBLIC_HOST` to your server's IP/hostname.
    - **Subdomain mode (Wildcard DNS + Reverse Proxy):** Set `ROUTING_MODE=subdomain` and `BASE_DOMAIN=pb.example.com`, then point `pb.example.com` and `*.pb.example.com` through Traefik, Nginx Proxy Manager, or Caddy to container port `8080`.
+   - **Nginx Proxy Manager behind Authelia:** Attach `pocket-host` to NPM's external Docker network (`nginx-proxy-manager_default` in [docker-compose.yml](docker-compose.yml)), set `NPM_URL=http://nginx-proxy-manager-app-1:81` and `NPM_FORWARD_HOST=pocket-host`, and bind NPM's host admin port (`81`) to `127.0.0.1` so NPM's admin/API is not exposed directly without Authelia.
 4. **First Sign-In:**
    - If `ADMIN_EMAIL` and `ADMIN_PASSWORD` are set, sign in at `/login`.
    - Otherwise, visit `http://<your-host>:8080/` to create the initial superuser via the one-time setup form.

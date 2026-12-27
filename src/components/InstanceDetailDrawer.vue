@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { hostApi } from '../services/hostApi';
 import { useConfigStore } from '../stores/config';
+import { useHostStore } from '../stores/host';
 import { ENV_KEY_REGEX, mergeEnvRows, parseEnvText } from '../utils/envParser';
 
 const props = defineProps({
@@ -15,6 +16,7 @@ const props = defineProps({
 const emit = defineEmits(['close', 'update', 'backup', 'delete', 'update:tab', 'domains-updated']);
 
 const configStore = useConfigStore();
+const hostStore = useHostStore();
 const VALID_TABS = ['settings', 'domains', 'logs', 'danger'];
 const activeTab = computed(() => (VALID_TABS.includes(props.tab) ? props.tab : 'settings'));
 
@@ -38,6 +40,7 @@ const npmSaving = ref(false);
 const npmError = ref('');
 const npmSuccess = ref('');
 const npmCertificates = ref([]);
+const npmProxyHosts = ref([]);
 const linkedProxyHost = ref(null);
 const domainRows = ref([]);
 const domainForwardScheme = ref('http');
@@ -163,6 +166,44 @@ function buildDomainNames(subdomainRaw, domainRaw) {
     return Array.from(new Set(mapped));
 }
 
+const nextAvailablePort = computed(() => {
+    const used = new Set();
+    for (const item of hostStore.instances || []) {
+        const port = Number(item?.port);
+        if (Number.isInteger(port) && port > 0) {
+            used.add(port);
+        }
+    }
+    for (const host of npmProxyHosts.value || []) {
+        const port = Number(host?.forward_port);
+        if (Number.isInteger(port) && port > 0) {
+            used.add(port);
+        }
+    }
+    let candidate = 18000;
+    while (used.has(candidate) && candidate < 65535) {
+        candidate += 1;
+    }
+    return candidate;
+});
+
+const currentDomainNames = computed(() =>
+    Array.from(new Set(domainRows.value.flatMap((row) => buildDomainNames(row.subdomain, row.domain))))
+);
+
+const matchedExistingHost = computed(() => {
+    if (linkedProxyHost.value) return null;
+    const targets = new Set(currentDomainNames.value.map((d) => d.toLowerCase()));
+    if (targets.size === 0) return null;
+    return (
+        npmProxyHosts.value.find(
+            (host) =>
+                Array.isArray(host.domain_names) &&
+                host.domain_names.some((d) => targets.has(String(d).trim().toLowerCase()))
+        ) || null
+    );
+});
+
 const isCurrentTabDirty = computed(() => {
     if (activeTab.value === 'settings') return isSettingsDirty.value;
     if (activeTab.value === 'domains') return isDomainsDirty.value;
@@ -252,7 +293,7 @@ function resetDomainForm(inst, proxyHost = null) {
                 : [{ subdomain: inst?.slug || '', domain: base }];
         domainForwardScheme.value = proxyHost.forward_scheme === 'https' ? 'https' : 'http';
         domainForwardHost.value = proxyHost.forward_host || npmForwardHost.value || configStore.publicHost || 'pocket-host';
-        domainForwardPort.value = Number(proxyHost.forward_port) || Number(inst?.port) || 18000;
+        domainForwardPort.value = Number(proxyHost.forward_port) || Number(inst?.port) || nextAvailablePort.value;
         domainCertId.value = Number(proxyHost.certificate_id) || defaultCertId;
         domainSslForced.value = Boolean(proxyHost.ssl_forced);
         domainHttp2.value = Boolean(proxyHost.http2_support);
@@ -266,7 +307,7 @@ function resetDomainForm(inst, proxyHost = null) {
         }
         domainForwardScheme.value = 'http';
         domainForwardHost.value = npmForwardHost.value || configStore.publicHost || 'pocket-host';
-        domainForwardPort.value = Number(inst?.port) || 18000;
+        domainForwardPort.value = Number(inst?.port) || nextAvailablePort.value;
         domainCertId.value = defaultCertId;
         domainSslForced.value = Boolean(base);
         domainHttp2.value = false;
@@ -295,6 +336,7 @@ async function loadDomainsForInstance(inst) {
         npmForwardHost.value = cfg?.forwardHost || configStore.publicHost || 'pocket-host';
 
         if (!npmConfigured.value) {
+            npmProxyHosts.value = [];
             npmCertificates.value = [];
             resetDomainForm(inst, null);
             return;
@@ -302,6 +344,7 @@ async function loadDomainsForInstance(inst) {
 
         const data = await hostApi.listNpmProxyHosts();
         const hosts = Array.isArray(data?.proxyHosts) ? data.proxyHosts : [];
+        npmProxyHosts.value = hosts;
         npmCertificates.value = Array.isArray(data?.certificates) ? data.certificates : [];
 
         const matched =
@@ -346,6 +389,7 @@ watch(
         npmSuccess.value = '';
         pendingAction.value = null;
         if (!inst) {
+            npmProxyHosts.value = [];
             linkedProxyHost.value = null;
             settingsBaseline.value = '';
             domainsBaseline.value = '';
@@ -479,9 +523,7 @@ async function handleSaveDomains() {
     npmError.value = '';
     npmSuccess.value = '';
 
-    const domainNames = Array.from(
-        new Set(domainRows.value.flatMap((row) => buildDomainNames(row.subdomain, row.domain)))
-    );
+    const domainNames = currentDomainNames.value;
     if (domainNames.length === 0) {
         npmError.value = 'Enter at least one domain (e.g. jkim.win).';
         return false;
@@ -495,7 +537,7 @@ async function handleSaveDomains() {
         return false;
     }
 
-    const forwardPort = Number(domainForwardPort.value) || Number(props.instance.port);
+    const forwardPort = Number(domainForwardPort.value) || Number(props.instance.port) || nextAvailablePort.value;
     if (!Number.isInteger(forwardPort) || forwardPort < 1 || forwardPort > 65535) {
         npmError.value = 'Destination port must be between 1 and 65535.';
         return false;
@@ -503,7 +545,7 @@ async function handleSaveDomains() {
 
     npmSaving.value = true;
     try {
-        const existing = linkedProxyHost.value;
+        const existing = linkedProxyHost.value || matchedExistingHost.value;
         const payload = {
             instanceSlug: props.instance.slug,
             proxyHost: {
@@ -529,6 +571,14 @@ async function handleSaveDomains() {
             : await hostApi.createNpmProxyHost(payload);
 
         const savedHost = res?.proxyHost || null;
+        if (savedHost?.id) {
+            const idx = npmProxyHosts.value.findIndex((h) => Number(h.id) === Number(savedHost.id));
+            if (idx >= 0) {
+                npmProxyHosts.value = npmProxyHosts.value.map((h, i) => (i === idx ? savedHost : h));
+            } else {
+                npmProxyHosts.value = [...npmProxyHosts.value, savedHost];
+            }
+        }
         resetDomainForm(props.instance, savedHost);
         npmSuccess.value = existing?.id
             ? `Updated Nginx Proxy Manager host #${existing.id}.`
@@ -549,7 +599,9 @@ async function handleRemoveDomains() {
     npmSuccess.value = '';
     npmSaving.value = true;
     try {
-        await hostApi.deleteNpmProxyHost(linkedProxyHost.value.id);
+        const removedId = Number(linkedProxyHost.value.id);
+        await hostApi.deleteNpmProxyHost(removedId);
+        npmProxyHosts.value = npmProxyHosts.value.filter((h) => Number(h.id) !== removedId);
         resetDomainForm(props.instance, null);
         npmSuccess.value = 'Removed proxy host from Nginx Proxy Manager.';
         emit('domains-updated');
@@ -558,6 +610,13 @@ async function handleRemoveDomains() {
     } finally {
         npmSaving.value = false;
     }
+}
+
+function loadMatchedExistingHost() {
+    if (!props.instance || !matchedExistingHost.value) return;
+    npmError.value = '';
+    npmSuccess.value = '';
+    resetDomainForm(props.instance, matchedExistingHost.value);
 }
 </script>
 
@@ -836,6 +895,7 @@ async function handleRemoveDomains() {
                                         type="number"
                                         min="1"
                                         max="65535"
+                                        :placeholder="String(instance.port || nextAvailablePort)"
                                         aria-label="Destination port"
                                         class="input input-bordered input-sm font-mono bg-base-200"
                                     />
@@ -880,11 +940,26 @@ async function handleRemoveDomains() {
                                 >
                                     Remove from NPM
                                 </button>
+                                <div v-else-if="matchedExistingHost" class="flex flex-wrap items-center gap-2">
+                                    <span class="text-[11px] text-warning">
+                                        Proxy host #{{ matchedExistingHost.id }} already exists in NPM ({{
+                                            matchedExistingHost.forward_scheme || 'http'
+                                        }}://{{ matchedExistingHost.forward_host }}:{{ matchedExistingHost.forward_port }})
+                                    </span>
+                                    <button
+                                        type="button"
+                                        class="btn btn-ghost btn-xs"
+                                        :disabled="npmSaving"
+                                        @click="loadMatchedExistingHost"
+                                    >
+                                        Load existing
+                                    </button>
+                                </div>
                                 <span v-else class="text-[11px] opacity-60">No proxy host linked yet</span>
 
                                 <button type="submit" class="btn btn-primary btn-sm" :disabled="npmSaving">
                                     <span v-if="npmSaving" class="loading loading-spinner loading-xs"></span>
-                                    {{ linkedProxyHost ? 'Update NPM Domains' : 'Create in NPM' }}
+                                    {{ linkedProxyHost ? 'Update NPM Domains' : matchedExistingHost ? 'Update in NPM' : 'Create in NPM' }}
                                 </button>
                             </div>
                         </form>
@@ -919,7 +994,9 @@ async function handleRemoveDomains() {
                         <h3 class="font-semibold text-sm text-error">Danger Zone</h3>
                         <label class="label cursor-pointer justify-start gap-2 p-0">
                             <input v-model="deleteFiles" type="checkbox" class="checkbox checkbox-error checkbox-xs" />
-                            <span class="label-text text-xs">Also delete <code>/data/instances/{{ instance.slug }}</code> from disk</span>
+                            <span class="label-text text-xs">
+                                Also delete <code>/data/instances/{{ instance.slug }}</code> from disk (and remove any linked Nginx Proxy Manager host)
+                            </span>
                         </label>
                         <div class="flex flex-col sm:flex-row gap-2">
                             <input
