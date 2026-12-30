@@ -176,6 +176,77 @@ describe("supervisor path safety & checksums", () => {
         assert.equal(await vm.resolveLatestVersion(false), "0.36.10");
     });
 
+    it("fetches newer PocketBase releases from ganigeorgiev.com and merges with GitHub releases", async () => {
+        const suffix = process.platform === "darwin" ? "darwin" : "linux";
+        const arch = process.arch === "arm64" ? "arm64" : "amd64";
+        const assetSuffix = `${suffix}_${arch}.zip`;
+        const seenAuthHeaders = [];
+
+        const mockFetch = async (url, opts = {}) => {
+            seenAuthHeaders.push({ url, auth: opts.headers?.Authorization || "" });
+            if (url.startsWith("https://ganigeorgiev.com/")) {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        items: [
+                            {
+                                id: "sy3x1yr5n3ynkq8",
+                                collectionId: "pbc_953728200",
+                                tag: "v0.44.0",
+                                draft: false,
+                                created: "2026-12-29 11:31:35.364Z",
+                                files: ["checksums.txt", `pocketbase_0.44.0_${assetSuffix}`],
+                            },
+                            {
+                                id: "draftid12345678",
+                                collectionId: "pbc_953728200",
+                                tag: "v0.45.0",
+                                draft: true,
+                                created: "2026-12-30 11:31:35.364Z",
+                                files: ["checksums.txt", `pocketbase_0.45.0_${assetSuffix}`],
+                            },
+                        ],
+                    }),
+                };
+            }
+            return {
+                ok: false,
+                status: 403,
+                text: async () => "rate limit exceeded",
+            };
+        };
+
+        const vm = createVersionManager(
+            {
+                versionsDir: path.join(os.tmpdir(), `pockethost-bugstage-test-${Date.now()}`),
+                githubToken: "ghp_secret_token",
+            },
+            { fetch: mockFetch }
+        );
+
+        const releases = await vm.fetchRemoteReleases(true);
+        assert.equal(releases.length, 1);
+        assert.equal(releases[0].version, "0.44.0");
+        assert.equal(
+            releases[0].downloadUrl,
+            `https://ganigeorgiev.com/api/files/pbc_953728200/sy3x1yr5n3ynkq8/pocketbase_0.44.0_${assetSuffix}`
+        );
+        assert.equal(
+            releases[0].checksumUrl,
+            "https://ganigeorgiev.com/api/files/pbc_953728200/sy3x1yr5n3ynkq8/checksums.txt"
+        );
+
+        const bugstageCall = seenAuthHeaders.find((c) => c.url.startsWith("https://ganigeorgiev.com/"));
+        const githubCall = seenAuthHeaders.find((c) => c.url.startsWith("https://api.github.com/"));
+        assert.equal(bugstageCall.auth, "");
+        assert.equal(githubCall.auth, "Bearer ghp_secret_token");
+
+        const res = await vm.listVersions(false);
+        assert.equal(res.latestVersion, "0.44.0");
+        assert.equal(res.remoteError, "");
+    });
+
     it("checks Docker Hub for the latest PocketHost semver tag", async () => {
         const mockFetch = async () => ({
             ok: true,

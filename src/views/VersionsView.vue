@@ -71,7 +71,7 @@ onMounted(() => {
 async function handleRefresh() {
     try {
         await hostStore.fetchVersions(true);
-        toast.success('Refreshed GitHub releases.');
+        toast.success('Refreshed PocketBase releases.');
     } catch (err) {
         toast.error(err.message);
     }
@@ -112,7 +112,7 @@ async function handleUpgradeLatest() {
             <div>
                 <h1 class="text-2xl font-bold text-base-content">PocketBase Versions</h1>
                 <p class="text-sm opacity-70">
-                    Official GitHub releases verified via SHA-256 <code>checksums.txt</code> and cached under <code>/data/versions</code>.
+                    Official PocketBase releases verified via SHA-256 <code>checksums.txt</code> and cached under <code>/data/versions</code>.
                 </p>
             </div>
             <div class="flex items-center gap-2">
@@ -130,13 +130,13 @@ async function handleUpgradeLatest() {
                     :disabled="hostStore.loadingVersions"
                     @click="handleRefresh"
                 >
-                    Refresh GitHub Releases
+                    Refresh Releases
                 </button>
             </div>
         </div>
 
         <div v-if="hostStore.versionsError" class="alert alert-warning text-sm">
-            <span>GitHub API warning: {{ hostStore.versionsError }}</span>
+            <span>Release API warning: {{ hostStore.versionsError }}</span>
         </div>
 
         <!-- PocketHost Docker Image Version -->
