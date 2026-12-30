@@ -88,6 +88,8 @@ See [.env.example](.env.example) and [docker-compose.yml](docker-compose.yml):
 | `PUBLIC_HOST` | `""` | Optional host/IP override used when generating `port`-mode `/_/` links |
 | `ADMIN_EMAIL` | `""` | Optional initial control-panel superuser email on boot |
 | `ADMIN_PASSWORD` | `""` | Optional initial control-panel superuser password (10+ chars) |
+| `DEFAULT_INSTANCE_ADMIN_EMAIL` | `""` | Optional default superuser email provisioned on all new instances |
+| `DEFAULT_INSTANCE_ADMIN_PASSWORD` | `""` | Optional default superuser password (10+ chars) provisioned on all new instances |
 | `GITHUB_TOKEN` | `""` | Optional GitHub PAT to avoid unauthenticated release API rate limits |
 | `AUTO_UPDATE_INTERVAL_HOURS` | `6` | Interval for background `"latest"` instance upgrade checks (`0` disables) |
 | `NPM_URL` / `NPM_IDENTITY` / `NPM_SECRET` | `""` | Optional Nginx Proxy Manager URL and admin credentials (also configurable in `/proxies` UI) |

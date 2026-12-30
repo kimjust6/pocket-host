@@ -3,10 +3,14 @@ const assert = require("node:assert/strict");
 const os = require("node:os");
 const path = require("node:path");
 
-const { resolveSafeInstanceDir, resolveSafeVersionPaths } = require("../supervisor/config.js");
+const { loadConfig, resolveSafeInstanceDir, resolveSafeVersionPaths } = require("../supervisor/config.js");
 const { parseChecksums, createVersionManager } = require("../supervisor/versions.js");
 const { resolveProxyTarget, sendUnavailableResponse } = require("../supervisor/proxy.js");
-const { shouldAutostartOnBoot } = require("../supervisor/processManager.js");
+const {
+    shouldAutostartOnBoot,
+    resolveInstanceSuperuserCredentials,
+    buildInstanceSpawnEnv,
+} = require("../supervisor/processManager.js");
 
 describe("supervisor path safety & checksums", () => {
     it("prevents path traversal on instance slugs and versions", () => {
@@ -189,5 +193,50 @@ describe("supervisor path safety & checksums", () => {
         assert.equal(status.image, "mletemps/pocket-host");
         assert.equal(status.latestVersion, "99.0.0");
         assert.equal(status.updateAvailable, true);
+    });
+
+    it("loads default instance admin credentials and resolves per-instance fallback without leaking to child env", () => {
+        const cfg = loadConfig({
+            DEFAULT_INSTANCE_ADMIN_EMAIL: "  default@example.com ",
+            DEFAULT_INSTANCE_ADMIN_PASSWORD: "supersecretpassword",
+        });
+        assert.equal(cfg.defaultInstanceAdminEmail, "default@example.com");
+        assert.equal(cfg.defaultInstanceAdminPassword, "supersecretpassword");
+
+        // Falls back to defaults when per-instance credentials are omitted
+        assert.deepEqual(resolveInstanceSuperuserCredentials({}, cfg), {
+            email: "default@example.com",
+            password: "supersecretpassword",
+        });
+
+        // Uses explicit credentials when provided and never mixes explicit email with default password
+        assert.deepEqual(
+            resolveInstanceSuperuserCredentials(
+                { superuserEmail: "custom@example.com", superuserPassword: "custompassword123" },
+                cfg
+            ),
+            { email: "custom@example.com", password: "custompassword123" }
+        );
+        assert.deepEqual(
+            resolveInstanceSuperuserCredentials({ superuserEmail: "custom@example.com", superuserPassword: "" }, cfg),
+            { email: "custom@example.com", password: "" }
+        );
+
+        // Strips default instance admin env vars from child instance process environment
+        const prevEmail = process.env.DEFAULT_INSTANCE_ADMIN_EMAIL;
+        const prevPass = process.env.DEFAULT_INSTANCE_ADMIN_PASSWORD;
+        try {
+            process.env.DEFAULT_INSTANCE_ADMIN_EMAIL = "default@example.com";
+            process.env.DEFAULT_INSTANCE_ADMIN_PASSWORD = "supersecretpassword";
+            const spawnEnv = buildInstanceSpawnEnv({ CUSTOM_VAR: "ok" });
+            assert.equal(spawnEnv.DEFAULT_INSTANCE_ADMIN_EMAIL, undefined);
+            assert.equal(spawnEnv.DEFAULT_INSTANCE_ADMIN_PASSWORD, undefined);
+            assert.equal(spawnEnv.CUSTOM_VAR, "ok");
+        } finally {
+            if (prevEmail === undefined) delete process.env.DEFAULT_INSTANCE_ADMIN_EMAIL;
+            else process.env.DEFAULT_INSTANCE_ADMIN_EMAIL = prevEmail;
+            if (prevPass === undefined) delete process.env.DEFAULT_INSTANCE_ADMIN_PASSWORD;
+            else process.env.DEFAULT_INSTANCE_ADMIN_PASSWORD = prevPass;
+        }
     });
 });

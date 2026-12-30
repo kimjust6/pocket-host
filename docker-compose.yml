@@ -32,6 +32,9 @@ services:
       # Initial control-panel superuser (optional; if omitted, initialize via /login on first boot)
       ADMIN_EMAIL: "${ADMIN_EMAIL:-}"
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      # Default superuser credentials automatically provisioned on all new instances (optional)
+      DEFAULT_INSTANCE_ADMIN_EMAIL: "${DEFAULT_INSTANCE_ADMIN_EMAIL:-}"
+      DEFAULT_INSTANCE_ADMIN_PASSWORD: "${DEFAULT_INSTANCE_ADMIN_PASSWORD:-}"
       # Optional GitHub token to avoid API rate limits when checking releases
       GITHUB_TOKEN: "${GITHUB_TOKEN:-}"
       # Hours between background checks for "latest" instances (0 disables periodic auto-upgrade)

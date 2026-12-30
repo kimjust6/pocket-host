@@ -125,7 +125,7 @@ routerAdd("GET", "/api/host/instances", (e) => {
 
 // Create a new PocketBase instance
 routerAdd("POST", "/api/host/instances", (e) => {
-    const { isSuperuserRequest, readJsonBody, getRoutingMeta, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, readJsonBody, getRoutingMeta, getActorEmail, readEnv } = require(`${__hooks}/pages/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }
@@ -133,6 +133,7 @@ routerAdd("POST", "/api/host/instances", (e) => {
     const {
         findInstanceBySlug,
         getNextAvailablePort,
+        getNpmSettings,
         createInstanceRecord,
         updateInstanceRecord,
         deleteInstanceRecord,
@@ -240,6 +241,55 @@ routerAdd("POST", "/api/host/instances", (e) => {
         lastStartedAt: runtime.startedAt || "",
     });
 
+    const routing = getRoutingMeta();
+    const cleanBaseDomain = String(routing.baseDomain || "")
+        .trim()
+        .toLowerCase()
+        .replace(/^\.+|\.+$/g, "");
+    const npmCfg = getNpmSettings();
+
+    if (npmCfg.url && npmCfg.identity && npmCfg.secret && cleanBaseDomain) {
+        const forwardHost = npmCfg.forwardHost || readEnv("PUBLIC_HOST") || "pocket-host";
+        const forwardPort =
+            routing.routingMode === "subdomain" ? Number(readEnv("PORT", "8080")) || 8080 : port;
+        const npmRes = callSupervisor(
+            "POST",
+            "/internal/npm/proxy-hosts/ensure",
+            {
+                npmConfig: npmCfg,
+                instance: {
+                    slug: slugCheck.slug,
+                    baseDomain: cleanBaseDomain,
+                    forwardHost,
+                    forwardPort,
+                },
+            },
+            20
+        );
+        if (npmRes.ok && npmRes.data?.proxyHost?.id) {
+            const proxyHost = npmRes.data.proxyHost;
+            const domainName =
+                (Array.isArray(proxyHost.domain_names) && proxyHost.domain_names[0]) ||
+                `${slugCheck.slug}.${cleanBaseDomain}`;
+            updateInstanceRecord(record, {
+                npmProxyHostId: Number(proxyHost.id),
+                npmDomain: domainName,
+            });
+            if (npmRes.data?.created) {
+                recordAuditLog(
+                    "npm.proxy.create",
+                    slugCheck.slug,
+                    `Auto-created NPM proxy host #${proxyHost.id} (${domainName})`,
+                    getActorEmail(e)
+                );
+            }
+        } else {
+            const errMsg = npmRes.data?.error || "Failed to auto-create NPM proxy host.";
+            console.warn(`[pockethost] ${errMsg} (slug=${slugCheck.slug})`);
+            recordAuditLog("npm.proxy.error", slugCheck.slug, errMsg, getActorEmail(e));
+        }
+    }
+
     recordAuditLog(
         "instance.create",
         slugCheck.slug,
@@ -248,13 +298,13 @@ routerAdd("POST", "/api/host/instances", (e) => {
     );
 
     return e.json(201, {
-        instance: mergeRuntimeState(serializeInstanceRecord(record), runtime, getRoutingMeta()),
+        instance: mergeRuntimeState(serializeInstanceRecord(record), runtime, routing),
     });
 });
 
 // Update instance settings (name, versionMode, pinnedVersion, autostart)
 routerAdd("PATCH", "/api/host/instances/{slug}", (e) => {
-    const { isSuperuserRequest, readJsonBody, getRoutingMeta, getActorEmail } = require(`${__hooks}/pages/utils/http.js`);
+    const { isSuperuserRequest, readJsonBody, getRoutingMeta, getActorEmail, readEnv } = require(`${__hooks}/pages/utils/http.js`);
     if (!isSuperuserRequest(e)) {
         return e.json(401, { error: "Unauthorized: superuser authentication required." });
     }

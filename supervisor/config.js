@@ -76,6 +76,8 @@ function loadConfig(env = process.env) {
         autoUpdateIntervalHours: Math.max(0, Number(env.AUTO_UPDATE_INTERVAL_HOURS ?? 6) || 0),
         adminEmail: String(env.ADMIN_EMAIL || "").trim(),
         adminPassword: String(env.ADMIN_PASSWORD || ""),
+        defaultInstanceAdminEmail: String(env.DEFAULT_INSTANCE_ADMIN_EMAIL || "").trim(),
+        defaultInstanceAdminPassword: String(env.DEFAULT_INSTANCE_ADMIN_PASSWORD || ""),
         controlPocketBaseBin: String(env.CONTROL_PB_BIN || "pocketbase").trim(),
         supervisorToken: env.SUPERVISOR_TOKEN,
         viteDev: env.VITE_DEV === "true",

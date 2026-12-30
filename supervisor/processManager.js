@@ -14,6 +14,8 @@ const STRIPPED_HOST_ENV_KEYS = new Set([
     "CONTROL_PORT",
     "ADMIN_EMAIL",
     "ADMIN_PASSWORD",
+    "DEFAULT_INSTANCE_ADMIN_EMAIL",
+    "DEFAULT_INSTANCE_ADMIN_PASSWORD",
     "GITHUB_TOKEN",
     "SFTP_USER",
     "SFTP_PASS",
@@ -22,6 +24,17 @@ const STRIPPED_HOST_ENV_KEYS = new Set([
 
 function shouldAutostartOnBoot(inst) {
     return Boolean(inst?.autostart) && (inst?.status === "running" || inst?.status === "starting");
+}
+
+function resolveInstanceSuperuserCredentials(opts = {}, config = {}) {
+    const hasExplicit = Boolean(String(opts.superuserEmail || "").trim() || opts.superuserPassword);
+    const email = hasExplicit
+        ? String(opts.superuserEmail || "").trim()
+        : String(config.defaultInstanceAdminEmail || "").trim();
+    const password = hasExplicit
+        ? String(opts.superuserPassword || "")
+        : String(config.defaultInstanceAdminPassword || "");
+    return { email, password };
 }
 
 function buildInstanceSpawnEnv(instanceEnvVars = {}) {
@@ -375,9 +388,17 @@ function createProcessManager(config, versionManager) {
         const instanceDir = ensureInstanceDirectories(slug);
         const { version, binPath } = await versionManager.ensureVersionInstalled(versionMode, pinnedVersion);
 
-        if (superuserEmail && superuserPassword) {
-            await createInstanceSuperuser(binPath, path.join(instanceDir, "pb_data"), superuserEmail, superuserPassword);
-            appendLog(slug, "system", `Provisioned superuser ${superuserEmail}.`);
+        const { email: effectiveSuperuserEmail, password: effectiveSuperuserPassword } =
+            resolveInstanceSuperuserCredentials({ superuserEmail, superuserPassword }, config);
+
+        if (effectiveSuperuserEmail && effectiveSuperuserPassword) {
+            await createInstanceSuperuser(
+                binPath,
+                path.join(instanceDir, "pb_data"),
+                effectiveSuperuserEmail,
+                effectiveSuperuserPassword
+            );
+            appendLog(slug, "system", `Provisioned superuser ${effectiveSuperuserEmail}.`);
         }
 
         if (startNow) {
@@ -612,5 +633,7 @@ function createProcessManager(config, versionManager) {
 
 module.exports = {
     shouldAutostartOnBoot,
+    resolveInstanceSuperuserCredentials,
+    buildInstanceSpawnEnv,
     createProcessManager,
 };

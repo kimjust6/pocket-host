@@ -192,6 +192,12 @@ function startIpcServer(config, processManager, versionManager) {
                 return sendJson(res, 201, result);
             }
 
+            if (method === "POST" && pathname === "/internal/npm/proxy-hosts/ensure") {
+                const body = await readJson(req);
+                const result = await npmClient.ensureInstanceProxyHost(body.npmConfig || {}, body.instance || {});
+                return sendJson(res, result.created ? 201 : 200, result);
+            }
+
             const npmUpdateMatch = pathname.match(/^\/internal\/npm\/proxy-hosts\/(\d+)$/);
             if (method === "PUT" && npmUpdateMatch) {
                 const body = await readJson(req);

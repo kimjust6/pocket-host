@@ -60,7 +60,9 @@ ENV NODE_ENV=production \
     INSTANCE_PORT_END=18999 \
     ROUTING_MODE=port \
     AUTO_UPDATE_INTERVAL_HOURS=12 \
-    CONTROL_PB_BIN=/usr/local/bin/pocketbase
+    CONTROL_PB_BIN=/usr/local/bin/pocketbase \
+    DEFAULT_INSTANCE_ADMIN_EMAIL= \
+    DEFAULT_INSTANCE_ADMIN_PASSWORD=
 
 RUN mkdir -p /data
 VOLUME ["/data"]

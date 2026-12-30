@@ -169,6 +169,68 @@ function createNpmClient(deps = {}) {
         return { ok: true, id: Number(id) };
     }
 
+    function findMatchingCertificate(certificates, domainName, baseDomain) {
+        const list = Array.isArray(certificates) ? certificates : [];
+        const targetDomain = String(domainName || "").trim().toLowerCase();
+        const wildcard = baseDomain ? `*.${String(baseDomain).trim().toLowerCase()}` : "";
+
+        return (
+            list.find((cert) => {
+                const names = Array.isArray(cert?.domain_names)
+                    ? cert.domain_names.map((d) => String(d).trim().toLowerCase())
+                    : [];
+                const niceName = String(cert?.nice_name || "").trim().toLowerCase();
+                if (targetDomain && names.includes(targetDomain)) return true;
+                if (wildcard && (names.includes(wildcard) || niceName.includes(wildcard))) return true;
+                return false;
+            }) || null
+        );
+    }
+
+    async function ensureInstanceProxyHost(cfg, opts = {}) {
+        const slug = String(opts.slug || "").trim().toLowerCase();
+        const baseDomain = String(opts.baseDomain || "")
+            .trim()
+            .toLowerCase()
+            .replace(/^\.+|\.+$/g, "");
+        if (!slug || !baseDomain) {
+            throw new Error("Instance slug and baseDomain are required.");
+        }
+
+        const domainName = `${slug}.${baseDomain}`;
+        const forwardHost = String(opts.forwardHost || cfg.forwardHost || "pocket-host").trim();
+        const forwardPort = Number(opts.forwardPort);
+        if (!Number.isInteger(forwardPort) || forwardPort < 1 || forwardPort > 65535) {
+            throw new Error("Forward port must be an integer between 1 and 65535.");
+        }
+
+        const { proxyHosts, certificates } = await listProxyHosts(cfg);
+        const existing = proxyHosts.find(
+            (host) =>
+                Array.isArray(host?.domain_names) &&
+                host.domain_names.some((d) => String(d).trim().toLowerCase() === domainName)
+        );
+        if (existing) {
+            return { proxyHost: existing, created: false };
+        }
+
+        const cert = findMatchingCertificate(certificates, domainName, baseDomain);
+        const certId = cert ? Number(cert.id) || 0 : 0;
+
+        const { proxyHost } = await createProxyHost(cfg, {
+            domain_names: [domainName],
+            forward_scheme: "http",
+            forward_host: forwardHost,
+            forward_port: forwardPort,
+            certificate_id: certId,
+            ssl_forced: certId > 0,
+            allow_websocket_upgrade: true,
+            block_exploits: true,
+        });
+
+        return { proxyHost, created: true };
+    }
+
     return {
         normalizeProxyHostPayload,
         testConnection,
@@ -176,6 +238,7 @@ function createNpmClient(deps = {}) {
         createProxyHost,
         updateProxyHost,
         deleteProxyHost,
+        ensureInstanceProxyHost,
     };
 }
 
