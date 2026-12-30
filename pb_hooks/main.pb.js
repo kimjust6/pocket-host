@@ -250,8 +250,14 @@ routerAdd("POST", "/api/host/instances", (e) => {
 
     if (npmCfg.url && npmCfg.identity && npmCfg.secret && cleanBaseDomain) {
         const forwardHost = npmCfg.forwardHost || readEnv("PUBLIC_HOST") || "pocket-host";
+        const isContainerHost = String(forwardHost).trim().toLowerCase() === "pocket-host";
         const forwardPort =
-            routing.routingMode === "subdomain" ? Number(readEnv("PORT", "8080")) || 8080 : port;
+            routing.routingMode === "subdomain"
+                ? Number(
+                      readEnv("NPM_FORWARD_PORT") ||
+                          (isContainerHost ? readEnv("PORT", "8080") : readEnv("HOST_PORT", "8090"))
+                  ) || (isContainerHost ? 8080 : 8090)
+                : port;
         const npmRes = callSupervisor(
             "POST",
             "/internal/npm/proxy-hosts/ensure",
